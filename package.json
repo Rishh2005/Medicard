@@ -1,0 +1,14 @@
+{
+  "name": "medicard-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=medicard-dashboard",
+    "build": "npm run build --workspace=medicard-dashboard",
+    "start": "npm run start --workspace=medicard-dashboard",
+    "lint": "npm run lint --workspace=medicard-dashboard"
+  }
+}

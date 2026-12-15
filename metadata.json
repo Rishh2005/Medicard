@@ -1,0 +1,8 @@
+{
+  "name": "MediCard",
+  "description": "Secure clinical coordination and clinician-reviewed workflow routing.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": []
+}

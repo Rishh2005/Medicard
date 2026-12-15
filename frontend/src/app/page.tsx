@@ -250,7 +250,7 @@ export default function Home() {
             </article>
 
             <article className="panel identity-panel" id="identity">
-              <div className="panel-heading"><IconTile color="violet"><Fingerprint size={18} /></IconTile><div><h3>Sovereign identity</h3><p>Verify a trusted issuer's encrypted QR credential.</p></div></div>
+              <div className="panel-heading"><IconTile color="violet"><Fingerprint size={18} /></IconTile><div><h3>Sovereign identity</h3><p>Verify a trusted issuer&apos;s encrypted QR credential.</p></div></div>
               <label className="field-label" htmlFor="credential-envelope">Issuer-signed credential JSON or encrypted QR envelope</label>
               <textarea id="credential-envelope" className="credential-input" placeholder='{"issuer":"…","subject":"…","expires_at":…,"signature":"…"}' value={identityInput} onChange={(event) => setIdentityInput(event.target.value)} />
               <div className="identity-actions"><button className="secondary-button" onClick={createIdentityQr} disabled={!identityInput.trim() || busy === "identity"}><Fingerprint size={15} />Create encrypted QR</button><button className="secondary-button" onClick={() => verifyIdentity()} disabled={!identityInput.trim() || busy === "identity"}><ScanLine size={15} />Verify envelope</button><button className="text-button" onClick={() => { setIdentityInput(""); setQrEnvelope(""); setIdentity(null); }}>Clear</button></div>
