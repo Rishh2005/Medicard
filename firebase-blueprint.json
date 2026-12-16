@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private clinician profile stored at /users/{userId}. Access is restricted strictly to the owning user or an administrator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user owning this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Clinician display name shown in the MediCard header.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Workspace role assigned at registration.",
+          "enum": ["clinician"]
+        },
+        "department": {
+          "type": "string",
+          "description": "Optional clinical department label.",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated update timestamp."
+        }
+      },
+      "required": ["ownerId", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "CareWorkflow": {
+      "title": "CareWorkflow",
+      "description": "Clinician-reviewed care coordination workflow created from administrative routing and optional public facility selection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning clinician.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short workflow label without patient PII.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "priority": {
+          "type": "string",
+          "description": "Administrative review queue priority.",
+          "enum": ["routine", "urgent", "immediate"]
+        },
+        "route": {
+          "type": "string",
+          "description": "Deterministic review queue identifier.",
+          "enum": [
+            "routine_review_queue",
+            "urgent_clinician_review",
+            "immediate_clinician_review"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow progress state; completed workflows are locked.",
+          "enum": ["open", "in_progress", "completed"]
+        },
+        "facilityName": {
+          "type": "string",
+          "description": "Optional public care network facility name.",
+          "minLength": 0,
+          "maxLength": 140
+        },
+        "facilityAddress": {
+          "type": "string",
+          "description": "Optional public care network facility address.",
+          "minLength": 0,
+          "maxLength": 220
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional operational coordination note without PHI.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "priority",
+        "route",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceLink": {
+      "title": "WorkspaceLink",
+      "description": "Pinned Google Workspace artifact (Doc, Sheet, Calendar event, Meet space, or Task) linked to clinician operations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning clinician.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Google Workspace service type.",
+          "enum": ["doc", "sheet", "calendar", "meet", "task", "gmail"]
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the Workspace item.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "externalId": {
+          "type": "string",
+          "description": "Workspace resource identifier.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "externalUrl": {
+          "type": "string",
+          "description": "Direct Google Workspace link.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "workflowId": {
+          "type": "string",
+          "description": "Optional parent CareWorkflow document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-validated creation timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "title",
+        "externalId",
+        "externalUrl",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private clinician profile document scoped strictly to the owning UID."
+    },
+    "/careWorkflows/{workflowId}": {
+      "schema": { "$ref": "#/entities/CareWorkflow" },
+      "description": "Clinician-owned care coordination workflows."
+    },
+    "/workspaceLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/WorkspaceLink" },
+      "description": "Clinician-owned references to Google Workspace items."
+    }
+  }
+}

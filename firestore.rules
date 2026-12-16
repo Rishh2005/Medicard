@@ -1,0 +1,174 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.role == 'clinician'
+        && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCareWorkflow(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'priority', 'route', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'priority',
+          'route',
+          'status',
+          'facilityName',
+          'facilityAddress',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.priority in ['routine', 'urgent', 'immediate']
+        && data.route in ['routine_review_queue', 'urgent_clinician_review', 'immediate_clinician_review']
+        && data.status in ['open', 'in_progress', 'completed']
+        && (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 140))
+        && (!('facilityAddress' in data) || (data.facilityAddress is string && data.facilityAddress.size() <= 220))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceLink(data) {
+      return data.keys().hasAll(['ownerId', 'kind', 'title', 'externalId', 'externalUrl', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'kind', 'title', 'externalId', 'externalUrl', 'workflowId', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.kind in ['doc', 'sheet', 'calendar', 'meet', 'task', 'gmail']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.externalId is string
+        && data.externalId.size() >= 1
+        && data.externalId.size() <= 200
+        && data.externalUrl is string
+        && data.externalUrl.size() <= 500
+        && (!('workflowId' in data) || isValidId(data.workflowId))
+        && data.createdAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == userId
+            && existing().ownerId == request.auth.uid
+            && incoming().ownerId == existing().ownerId
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /careWorkflows/{workflowId} {
+      allow get: if isSignedIn() && isValidId(workflowId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(workflowId)
+        && isValidCareWorkflow(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(workflowId)
+        && isValidCareWorkflow(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'completed'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['facilityName', 'facilityAddress', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(workflowId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /workspaceLinks/{linkId} {
+      allow get: if isSignedIn() && isValidId(linkId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(linkId)
+        && isValidWorkspaceLink(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          !('workflowId' in incoming()) ||
+          (
+            exists(/databases/$(database)/documents/careWorkflows/$(incoming().workflowId))
+            && get(/databases/$(database)/documents/careWorkflows/$(incoming().workflowId)).data.ownerId == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(linkId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

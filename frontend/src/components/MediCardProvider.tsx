@@ -1,0 +1,579 @@
+"use client";
+
+import { User } from "firebase/auth";
+import { Activity, ArrowUpRight, LockKeyhole } from "lucide-react";
+import {
+  Component,
+  createContext,
+  ErrorInfo,
+  FormEvent,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { healthCheck, RoutingResult, signIn as legacySignIn } from "@/lib/api";
+import {
+  CareWorkflowRecord,
+  createCareWorkflow,
+  createWorkspaceLink,
+  ensureUserProfile,
+  googleSignIn,
+  initAuth,
+  listCareWorkflows,
+  listWorkspaceLinks,
+  logout,
+  removeCareWorkflow,
+  removeWorkspaceLink,
+  updateCareWorkflowStatus,
+  WorkspaceLinkRecord,
+} from "@/lib/firebase";
+import { AppShell } from "./AppShell";
+import { SelectedFacility } from "./CareNetworkMapPanel";
+import { ConfirmActionModal, ConfirmActionRequest } from "./ConfirmActionModal";
+import { QuotaBanner } from "./QuotaBanner";
+
+interface MediCardContextValue {
+  mapsApiKey: string;
+  firebaseUser: User | null;
+  workspaceToken: string | null;
+  clinicalToken: string;
+  serviceStatus: "checking" | "operational" | "unavailable";
+  globalError: string;
+  setGlobalError: (msg: string) => void;
+  workflows: CareWorkflowRecord[];
+  workspaceLinks: WorkspaceLinkRecord[];
+  selectedFacility: SelectedFacility | null;
+  setSelectedFacility: (facility: SelectedFacility | null) => void;
+  activeRoute: RoutingResult | null;
+  setActiveRoute: (route: RoutingResult | null) => void;
+  refreshFirestoreData: () => Promise<void>;
+  saveWorkflow: (input: {
+    title: string;
+    priority: "routine" | "urgent" | "immediate";
+    route: "routine_review_queue" | "urgent_clinician_review" | "immediate_clinician_review";
+    facilityName?: string;
+    facilityAddress?: string;
+    notes?: string;
+  }) => Promise<string | null>;
+  advanceWorkflow: (wf: CareWorkflowRecord) => Promise<void>;
+  deleteWorkflow: (workflowId: string) => Promise<void>;
+  pinLink: (link: {
+    kind: "doc" | "sheet" | "calendar" | "meet" | "task" | "gmail";
+    title: string;
+    externalId: string;
+    externalUrl: string;
+    workflowId?: string;
+  }) => Promise<void>;
+  deleteLink: (linkId: string) => Promise<void>;
+  requestConfirm: (req: ConfirmActionRequest) => void;
+  workspaceFetch: <T>(url: string, init?: RequestInit) => Promise<T>;
+  handleWorkspaceAuthExpired: () => void;
+  reconnectGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+const MediCardContext = createContext<MediCardContextValue | null>(null);
+
+export function useMediCard(): MediCardContextValue {
+  const ctx = useContext(MediCardContext);
+  if (!ctx) {
+    throw new Error("useMediCard must be used within MediCardProvider");
+  }
+  return ctx;
+}
+
+class WorkspaceErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message || "An unexpected error occurred." };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("MediCard Workspace Error:", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <main className="login-shell">
+          <div className="login-card">
+            <p className="eyebrow">SESSION RECOVERY</p>
+            <h1>Workspace interrupted</h1>
+            <p className="muted">{this.state.message}</p>
+            <button
+              type="button"
+              className="primary-button full-width"
+              onClick={() => this.setState({ hasError: false, message: "" })}
+            >
+              Reload workspace
+            </button>
+          </div>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function SignedOutLanding({
+  onGoogleSignIn,
+  onLegacyLogin,
+  isSigningIn,
+  notice,
+}: {
+  onGoogleSignIn: () => Promise<void>;
+  onLegacyLogin: (token: string) => void;
+  isSigningIn: boolean;
+  notice: string | null;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [legacyError, setLegacyError] = useState("");
+  const [legacyBusy, setLegacyBusy] = useState(false);
+
+  async function submitLegacy(event: FormEvent) {
+    event.preventDefault();
+    setLegacyBusy(true);
+    setLegacyError("");
+    try {
+      onLegacyLogin(await legacySignIn(username, password));
+    } catch (reason) {
+      setLegacyError(reason instanceof Error ? reason.message : "Sign-in failed");
+    } finally {
+      setLegacyBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <div className="login-card google-landing-card">
+        <div className="brand-mark">
+          <Activity size={21} />
+        </div>
+        <p className="eyebrow">MEDICARD CONNECTED WORKSPACE</p>
+        <h1>
+          Clinical coordination,
+          <br />
+          <span>connected to Workspace.</span>
+        </h1>
+        <p className="muted">
+          Sign in with Google to connect Calendar, Meet, Tasks, Gmail, Sheets, and Docs alongside MediCard scheduling, facility mapping, clinical routing, and AI coordination.
+        </p>
+
+        {notice && (
+          <p className="error-message" role="alert">
+            {notice}
+          </p>
+        )}
+
+        <button
+          type="button"
+          className="gsi-material-button"
+          onClick={() => void onGoogleSignIn()}
+          disabled={isSigningIn}
+        >
+          <div className="gsi-material-button-state" />
+          <div className="gsi-material-button-content-wrapper">
+            <div className="gsi-material-button-icon">
+              <svg
+                version="1.1"
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 48 48"
+                style={{ display: "block" }}
+              >
+                <path
+                  fill="#EA4335"
+                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                />
+                <path fill="none" d="M0 0h48v48H0z" />
+              </svg>
+            </div>
+            <span className="gsi-material-button-contents">
+              {isSigningIn ? "Connecting Google…" : "Sign in with Google"}
+            </span>
+          </div>
+        </button>
+
+        <details className="legacy-login-details">
+          <summary>Or sign in with MediCard administrator account</summary>
+          <form className="login-form" onSubmit={submitLegacy}>
+            <label>
+              Account
+              <input
+                autoComplete="username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </label>
+            {legacyError && (
+              <p className="error-message" role="alert">
+                {legacyError}
+              </p>
+            )}
+            <button className="secondary-button full-width" disabled={legacyBusy}>
+              {legacyBusy ? "Verifying…" : "Sign in with account"}
+              <ArrowUpRight size={15} />
+            </button>
+          </form>
+        </details>
+
+        <div className="login-foot">
+          <LockKeyhole size={14} /> Token held strictly in memory · Confirmation required for Workspace writes
+        </div>
+      </div>
+      <div className="login-orbit orbit-one" />
+      <div className="login-orbit orbit-two" />
+    </main>
+  );
+}
+
+export function MediCardProvider({
+  mapsApiKey,
+  children,
+}: {
+  mapsApiKey: string;
+  children: ReactNode;
+}) {
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(true);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
+  const [clinicalToken, setClinicalToken] = useState<string>("");
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const [serviceStatus, setServiceStatus] = useState<"checking" | "operational" | "unavailable">("checking");
+  const [globalError, setGlobalError] = useState("");
+  const [workflows, setWorkflows] = useState<CareWorkflowRecord[]>([]);
+  const [workspaceLinks, setWorkspaceLinks] = useState<WorkspaceLinkRecord[]>([]);
+  const [selectedFacility, setSelectedFacility] = useState<SelectedFacility | null>(null);
+  const [activeRoute, setActiveRoute] = useState<RoutingResult | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const clinicalTokenRef = useRef(clinicalToken);
+  clinicalTokenRef.current = clinicalToken;
+
+  const loadFirestoreData = useCallback(async (uid: string) => {
+    try {
+      const [wfList, linkList] = await Promise.all([listCareWorkflows(uid), listWorkspaceLinks(uid)]);
+      setWorkflows(wfList);
+      setWorkspaceLinks(linkList);
+    } catch (reason) {
+      setGlobalError(reason instanceof Error ? reason.message : "Failed to load saved workflows.");
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const updateStatus = async () => {
+      const healthy = await healthCheck();
+      if (active) setServiceStatus(healthy ? "operational" : "unavailable");
+    };
+    void updateStatus();
+    const interval = window.setInterval(updateStatus, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (signedInUser, accessToken) => {
+        setFirebaseUser(signedInUser);
+        setWorkspaceToken(accessToken);
+        setNeedsAuth(false);
+        setIsCheckingAuth(false);
+        void ensureUserProfile(signedInUser)
+          .then(() => loadFirestoreData(signedInUser.uid))
+          .catch((reason) => {
+            setGlobalError(reason instanceof Error ? reason.message : "Failed to sync clinician profile.");
+          });
+      },
+      () => {
+        setFirebaseUser(null);
+        setWorkspaceToken(null);
+        setNeedsAuth(!clinicalTokenRef.current);
+        setIsCheckingAuth(false);
+      }
+    );
+    return unsubscribe;
+  }, [loadFirestoreData]);
+
+  const handleGoogleLogin = useCallback(async () => {
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    setGlobalError("");
+    try {
+      const res = await googleSignIn();
+      if (!res) return;
+      setFirebaseUser(res.user);
+      setWorkspaceToken(res.accessToken);
+      setNeedsAuth(false);
+
+      const exchangeRes = await fetch("/api/v1/auth/firebase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: res.idToken }),
+        cache: "no-store",
+      });
+      if (exchangeRes.ok) {
+        const tokenData = (await exchangeRes.json()) as { access_token?: string };
+        if (tokenData.access_token) setClinicalToken(tokenData.access_token);
+      }
+
+      await ensureUserProfile(res.user);
+      await loadFirestoreData(res.user.uid);
+    } catch (err) {
+      console.error("Google sign-in failed:", err);
+      const message =
+        err instanceof Error && err.message.includes("Missing or insufficient permissions")
+          ? err.message
+          : "Sign-in was cancelled or blocked. Please allow pop-ups and try again.";
+      setAuthNotice(message);
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [loadFirestoreData]);
+
+  function handleLegacyLogin(token: string) {
+    setClinicalToken(token);
+    setNeedsAuth(false);
+    setIsCheckingAuth(false);
+  }
+
+  const handleWorkspaceAuthExpired = useCallback(() => {
+    setAuthNotice("Your Google Workspace session expired. Sign in again to refresh access.");
+    setWorkspaceToken(null);
+    setNeedsAuth(true);
+  }, []);
+
+  const workspaceFetch = useCallback(
+    async <T,>(url: string, init: RequestInit = {}): Promise<T> => {
+      if (!workspaceToken) {
+        throw new Error("Google Workspace authentication is required.");
+      }
+      const headers = new Headers(init.headers);
+      headers.set("Authorization", `Bearer ${workspaceToken}`);
+      if (init.body && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const res = await fetch(url, { ...init, headers, cache: "no-store" });
+      if (res.status === 401) {
+        handleWorkspaceAuthExpired();
+        throw new Error("Google Workspace session expired. Please sign in again.");
+      }
+      const data = (await res.json()) as T & { detail?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.detail || data.error || `Request failed (${res.status})`);
+      }
+      return data;
+    },
+    [workspaceToken, handleWorkspaceAuthExpired]
+  );
+
+  const refreshFirestoreData = useCallback(async () => {
+    if (!firebaseUser) return;
+    await loadFirestoreData(firebaseUser.uid);
+  }, [firebaseUser, loadFirestoreData]);
+
+  const saveWorkflow = useCallback(
+    async (input: {
+      title: string;
+      priority: "routine" | "urgent" | "immediate";
+      route: "routine_review_queue" | "urgent_clinician_review" | "immediate_clinician_review";
+      facilityName?: string;
+      facilityAddress?: string;
+      notes?: string;
+    }): Promise<string | null> => {
+      if (!firebaseUser) return null;
+      const id = await createCareWorkflow({
+        ownerId: firebaseUser.uid,
+        ...input,
+      });
+      await loadFirestoreData(firebaseUser.uid);
+      return id;
+    },
+    [firebaseUser, loadFirestoreData]
+  );
+
+  const advanceWorkflow = useCallback(
+    async (wf: CareWorkflowRecord) => {
+      if (!firebaseUser || wf.status === "completed") return;
+      const nextStatus = wf.status === "open" ? "in_progress" : "completed";
+      await updateCareWorkflowStatus(wf.id, nextStatus);
+      await loadFirestoreData(firebaseUser.uid);
+    },
+    [firebaseUser, loadFirestoreData]
+  );
+
+  const deleteWorkflow = useCallback(
+    async (workflowId: string) => {
+      if (!firebaseUser) return;
+      await removeCareWorkflow(workflowId);
+      await loadFirestoreData(firebaseUser.uid);
+    },
+    [firebaseUser, loadFirestoreData]
+  );
+
+  const pinLink = useCallback(
+    async (link: {
+      kind: "doc" | "sheet" | "calendar" | "meet" | "task" | "gmail";
+      title: string;
+      externalId: string;
+      externalUrl: string;
+      workflowId?: string;
+    }) => {
+      if (!firebaseUser) return;
+      await createWorkspaceLink({
+        ownerId: firebaseUser.uid,
+        ...link,
+      });
+      await loadFirestoreData(firebaseUser.uid);
+    },
+    [firebaseUser, loadFirestoreData]
+  );
+
+  const deleteLink = useCallback(
+    async (linkId: string) => {
+      if (!firebaseUser) return;
+      await removeWorkspaceLink(linkId);
+      await loadFirestoreData(firebaseUser.uid);
+    },
+    [firebaseUser, loadFirestoreData]
+  );
+
+  async function handleConfirmModalExecute() {
+    if (!confirmRequest) return;
+    setConfirmBusy(true);
+    setGlobalError("");
+    try {
+      await confirmRequest.onConfirm();
+      setConfirmRequest(null);
+    } catch (reason) {
+      setGlobalError(reason instanceof Error ? reason.message : "Action failed.");
+      setConfirmRequest(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  const signOut = useCallback(async () => {
+    await logout();
+    setFirebaseUser(null);
+    setWorkspaceToken(null);
+    setClinicalToken("");
+    setNeedsAuth(true);
+    setWorkflows([]);
+    setWorkspaceLinks([]);
+    setSelectedFacility(null);
+    setActiveRoute(null);
+    setGlobalError("");
+  }, []);
+
+  if (isCheckingAuth) {
+    return (
+      <main className="login-shell">
+        <div className="login-card">
+          <div className="brand-mark">
+            <Activity size={21} />
+          </div>
+          <p className="eyebrow">MEDICARD SECURE WORKSPACE</p>
+          <h1>Restoring workspace session…</h1>
+        </div>
+      </main>
+    );
+  }
+
+  if (needsAuth) {
+    return (
+      <>
+        <QuotaBanner />
+        <SignedOutLanding
+          onGoogleSignIn={handleGoogleLogin}
+          onLegacyLogin={handleLegacyLogin}
+          isSigningIn={isSigningIn}
+          notice={authNotice}
+        />
+      </>
+    );
+  }
+
+  return (
+    <MediCardContext.Provider
+      value={{
+        mapsApiKey,
+        firebaseUser,
+        workspaceToken,
+        clinicalToken,
+        serviceStatus,
+        globalError,
+        setGlobalError,
+        workflows,
+        workspaceLinks,
+        selectedFacility,
+        setSelectedFacility,
+        activeRoute,
+        setActiveRoute,
+        refreshFirestoreData,
+        saveWorkflow,
+        advanceWorkflow,
+        deleteWorkflow,
+        pinLink,
+        deleteLink,
+        requestConfirm: setConfirmRequest,
+        workspaceFetch,
+        handleWorkspaceAuthExpired,
+        reconnectGoogle: handleGoogleLogin,
+        signOut,
+      }}
+    >
+      <WorkspaceErrorBoundary>
+        <QuotaBanner />
+        <AppShell>{children}</AppShell>
+        <ConfirmActionModal
+          request={confirmRequest}
+          busy={confirmBusy}
+          onCancel={() => {
+            if (!confirmBusy) setConfirmRequest(null);
+          }}
+          onConfirm={() => void handleConfirmModalExecute()}
+        />
+      </WorkspaceErrorBoundary>
+    </MediCardContext.Provider>
+  );
+}
