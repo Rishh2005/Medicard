@@ -13,7 +13,7 @@ import {
   Trash2,
   Video,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmActionRequest } from "./ConfirmActionModal";
 
 type TabId = "gmail" | "calendar" | "tasks" | "meet" | "sheets" | "docs";
@@ -141,11 +141,18 @@ export function WorkspaceHubPanel({
   const [newDocContent, setNewDocContent] = useState("");
   const [appendDocText, setAppendDocText] = useState("");
 
+  const lastFacilityLabelRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (selectedFacilityLabel && !eventLocation) {
-      setEventLocation(selectedFacilityLabel);
+    if (selectedFacilityLabel) {
+      if (lastFacilityLabelRef.current !== selectedFacilityLabel) {
+        lastFacilityLabelRef.current = selectedFacilityLabel;
+        setEventLocation(selectedFacilityLabel);
+      }
+    } else {
+      lastFacilityLabelRef.current = undefined;
     }
-  }, [selectedFacilityLabel, eventLocation]);
+  }, [selectedFacilityLabel]);
 
   const workspaceFetch = useCallback(
     async <T,>(url: string, init: RequestInit = {}): Promise<T> => {

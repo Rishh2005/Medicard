@@ -105,6 +105,9 @@ export default function ClinicalPage() {
   const [busy, setBusy] = useState("");
   const [workflowTitle, setWorkflowTitle] = useState("");
   const [workflowNotes, setWorkflowNotes] = useState("");
+  const [ingestPatientId, setIngestPatientId] = useState("");
+  const [ingestNote, setIngestNote] = useState("");
+  const [storedRecordMsg, setStoredRecordMsg] = useState("");
 
   async function runAction(action: string, operation: () => Promise<void>) {
     setBusy(action);
@@ -129,6 +132,54 @@ export default function ClinicalPage() {
         patient_id: patientId,
       });
       setRecords(result);
+    });
+  }
+
+  function storeFhirBundle(event: FormEvent) {
+    event.preventDefault();
+    const targetId = ingestPatientId.trim();
+    if (!targetId) return;
+    if (!clinicalToken) {
+      setGlobalError("Clinical API token unavailable. Please sign in again.");
+      return;
+    }
+    void runAction("storeBundle", async () => {
+      setStoredRecordMsg("");
+      const bundle = {
+        resourceType: "Bundle",
+        type: "collection",
+        entry: [
+          {
+            resource: {
+              resourceType: "Patient",
+              id: targetId,
+            },
+          },
+          ...(ingestNote.trim()
+            ? [
+                {
+                  resource: {
+                    resourceType: "Observation",
+                    status: "final",
+                    code: { text: ingestNote.trim() },
+                  },
+                },
+              ]
+            : []),
+        ],
+      };
+      const stored = await apiRequest<{ status: string; record_id: number }>(
+        "/clinical/records",
+        clinicalToken,
+        bundle
+      );
+      setStoredRecordMsg(`Encrypted FHIR bundle stored (record #${stored.record_id}) for "${targetId}".`);
+      setPatientId(targetId);
+      setIngestNote("");
+      const refreshed = await apiRequest<RecordResult>("/clinical/records/lookup", clinicalToken, {
+        patient_id: targetId,
+      });
+      setRecords(refreshed);
     });
   }
 
@@ -240,6 +291,18 @@ export default function ClinicalPage() {
               <ArrowUpRight size={15} />
             </button>
           </form>
+          <div className="chip-row" style={{ marginTop: 10, marginBottom: 0 }}>
+            {["patient-1", "patient-42"].map((sampleId) => (
+              <button
+                key={sampleId}
+                type="button"
+                className="filter-chip"
+                onClick={() => setPatientId(sampleId)}
+              >
+                Sample: {sampleId}
+              </button>
+            ))}
+          </div>
           {records && (
             <div className="result-box">
               <div className="result-title">
@@ -257,8 +320,44 @@ export default function ClinicalPage() {
               <small>Protected resource content is not rendered in this dashboard.</small>
             </div>
           )}
+          <details className="scanner-details">
+            <summary>
+              <LockKeyhole size={14} /> Store encrypted FHIR bundle
+            </summary>
+            <form className="ws-form-card mt-form" onSubmit={storeFhirBundle}>
+              <label className="field-label" htmlFor="ingest-patient-id">
+                Patient resource ID
+              </label>
+              <input
+                id="ingest-patient-id"
+                required
+                maxLength={128}
+                placeholder="e.g., patient-99"
+                value={ingestPatientId}
+                onChange={(e) => setIngestPatientId(e.target.value)}
+              />
+              <label className="field-label" htmlFor="ingest-note">
+                Observation / administrative summary
+              </label>
+              <input
+                id="ingest-note"
+                maxLength={240}
+                placeholder="e.g., Routine mobility check completed"
+                value={ingestNote}
+                onChange={(e) => setIngestNote(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="secondary-button route-button"
+                disabled={busy === "storeBundle" || !ingestPatientId.trim()}
+              >
+                {busy === "storeBundle" ? "Encrypting & storing…" : "Encrypt & store FHIR bundle"}
+              </button>
+              {storedRecordMsg && <small className="executed-badge">{storedRecordMsg}</small>}
+            </form>
+          </details>
           <div className="panel-foot">
-            <LockKeyhole size={14} /> Access requires the <code>records:read</code> scope
+            <LockKeyhole size={14} /> Access requires the <code>records:read</code> and <code>records:write</code> scopes
           </div>
         </article>
 

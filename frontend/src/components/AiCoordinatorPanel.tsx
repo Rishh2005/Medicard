@@ -1,31 +1,9 @@
 "use client";
 
-import { Bot, CheckCircle2, Play, Send, ShieldAlert, Wrench } from "lucide-react";
+import { Bot, CheckCircle2, Play, RotateCcw, Send, ShieldAlert, Wrench } from "lucide-react";
 import { FormEvent, useState } from "react";
 import { ConfirmActionRequest } from "./ConfirmActionModal";
-
-interface ProposedWorkspaceAction {
-  actionType:
-    | "send_email"
-    | "create_calendar_event"
-    | "create_task"
-    | "create_doc"
-    | "append_doc"
-    | "create_sheet"
-    | "append_sheet_row"
-    | "create_meet_space";
-  summary: string;
-  payload: Record<string, unknown>;
-}
-
-interface AssistantTurn {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  toolsUsed?: Array<{ name: string; status: string }>;
-  pendingActions?: ProposedWorkspaceAction[];
-  executedIndexes?: number[];
-}
+import { AssistantProposedAction, AssistantTurnRecord, useMediCard } from "./MediCardProvider";
 
 const QUICK_PROMPTS = [
   "Summarize my recent Gmail messages and upcoming Calendar events.",
@@ -46,12 +24,12 @@ export function AiCoordinatorPanel({
   onAuthExpired: () => void;
   onRequestConfirm: (req: ConfirmActionRequest) => void;
 }) {
+  const { aiTurns: turns, setAiTurns: setTurns, aiInteractionId, setAiInteractionId } = useMediCard();
   const [prompt, setPrompt] = useState("");
-  const [turns, setTurns] = useState<AssistantTurn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function executeWorkspaceAction(action: ProposedWorkspaceAction) {
+  async function executeWorkspaceAction(action: AssistantProposedAction) {
     const headers = {
       Authorization: `Bearer ${workspaceToken}`,
       "Content-Type": "application/json",
@@ -108,7 +86,7 @@ export function AiCoordinatorPanel({
 
     setBusy(true);
     setError("");
-    const userTurn: AssistantTurn = {
+    const userTurn: AssistantTurnRecord = {
       id: `user-${Date.now()}`,
       role: "user",
       text: clean,
@@ -125,6 +103,7 @@ export function AiCoordinatorPanel({
         },
         body: JSON.stringify({
           message: clean,
+          previousInteractionId: aiInteractionId || undefined,
           context: {
             selectedFacility: activeFacilityName || null,
             activeWorkflow: activeWorkflowTitle || null,
@@ -135,8 +114,9 @@ export function AiCoordinatorPanel({
 
       const data = (await res.json()) as {
         reply?: string;
+        interactionId?: string;
         toolsUsed?: Array<{ name: string; status: string }>;
-        pendingActions?: ProposedWorkspaceAction[];
+        pendingActions?: AssistantProposedAction[];
         workspaceAuthExpired?: boolean;
         detail?: string;
         error?: string;
@@ -148,6 +128,10 @@ export function AiCoordinatorPanel({
 
       if (!res.ok) {
         throw new Error(data.detail || data.error || "Assistant request failed.");
+      }
+
+      if (data.interactionId) {
+        setAiInteractionId(data.interactionId);
       }
 
       setTurns((prev) => [
@@ -173,7 +157,7 @@ export function AiCoordinatorPanel({
     void sendPrompt(prompt);
   }
 
-  function triggerActionConfirmation(turnId: string, idx: number, action: ProposedWorkspaceAction) {
+  function triggerActionConfirmation(turnId: string, idx: number, action: AssistantProposedAction) {
     const detailRows = Object.entries(action.payload)
       .filter(([, val]) => val !== undefined && val !== "")
       .slice(0, 5)
@@ -202,16 +186,32 @@ export function AiCoordinatorPanel({
 
   return (
     <article className="panel full-span-panel" id="ai-coordinator">
-      <div className="panel-heading">
-        <div className="icon-tile violet">
-          <Bot size={18} />
+      <div className="panel-heading workspace-hub-header">
+        <div className="workspace-hub-title">
+          <div className="icon-tile violet">
+            <Bot size={18} />
+          </div>
+          <div>
+            <h3>AI Operations Coordinator</h3>
+            <p>
+              Gemini-powered assistant connected to Gmail, Calendar, Tasks, Docs, Sheets, Meet, and MediCard routing tools. Mutations always require confirmation.
+            </p>
+          </div>
         </div>
-        <div>
-          <h3>AI Operations Coordinator</h3>
-          <p>
-            Gemini-powered assistant connected to Gmail, Calendar, Tasks, Docs, Sheets, Meet, and MediCard routing tools. Mutations always require confirmation.
-          </p>
-        </div>
+        {turns.length > 0 && (
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => {
+              setTurns([]);
+              setAiInteractionId(null);
+              setError("");
+            }}
+          >
+            <RotateCcw size={13} /> New thread
+          </button>
+        )}
       </div>
 
       <div className="chip-row">

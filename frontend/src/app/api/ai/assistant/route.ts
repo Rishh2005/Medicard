@@ -312,11 +312,17 @@ export async function POST(request: NextRequest) {
   const inputObj = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as {
     message?: unknown;
     context?: unknown;
+    previousInteractionId?: unknown;
   };
   const message = typeof inputObj.message === "string" ? inputObj.message.trim().slice(0, 4000) : "";
   if (!message) {
     return NextResponse.json({ error: "invalid_input", detail: "Prompt message is required." }, { status: 400 });
   }
+
+  const previousInteractionId =
+    typeof inputObj.previousInteractionId === "string" && inputObj.previousInteractionId.trim()
+      ? inputObj.previousInteractionId.trim().slice(0, 200)
+      : undefined;
 
   const contextHint =
     inputObj.context && typeof inputObj.context === "object" && !Array.isArray(inputObj.context)
@@ -333,20 +339,14 @@ export async function POST(request: NextRequest) {
   let workspaceAuthExpired = false;
 
   const userPrompt = `${message}${contextHint}`;
-  let conversationTurns: Array<Record<string, unknown>> = [
-    {
-      type: "user_input",
-      content: [{ type: "text", text: userPrompt }],
-    },
-  ];
 
   try {
     let interaction = await ai.interactions.create({
       model: "gemini-4-hydrogen",
       input: userPrompt,
+      ...(previousInteractionId ? { previous_interaction_id: previousInteractionId } : {}),
       system_instruction: SYSTEM_INSTRUCTION,
       tools: TOOLS,
-      store: false,
     });
 
     for (let round = 0; round < 4; round++) {
@@ -558,24 +558,32 @@ export async function POST(request: NextRequest) {
         })
       );
 
-      conversationTurns = [
-        ...conversationTurns,
-        ...(steps as unknown as Array<Record<string, unknown>>),
-        ...(resultSteps as unknown as Array<Record<string, unknown>>),
-      ];
-
       interaction = await ai.interactions.create({
         model: "gemini-4-hydrogen",
-        input: conversationTurns as never,
+        previous_interaction_id: interaction.id,
+        input: resultSteps,
         system_instruction: SYSTEM_INSTRUCTION,
         tools: TOOLS,
-        store: false,
       });
+    }
+
+    let replyText = interaction.output_text || "";
+    if (!replyText && interaction.steps) {
+      for (const step of interaction.steps) {
+        if (step.type === "model_output" && Array.isArray(step.content)) {
+          for (const part of step.content) {
+            if (part.type === "text" && part.text) {
+              replyText += part.text;
+            }
+          }
+        }
+      }
     }
 
     return NextResponse.json(
       {
-        reply: interaction.output_text || "Completed tool execution.",
+        reply: replyText.trim() || "Completed tool execution.",
+        interactionId: interaction.id,
         toolsUsed: executedTools,
         pendingActions,
         workspaceAuthExpired,

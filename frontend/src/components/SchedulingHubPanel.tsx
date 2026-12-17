@@ -18,11 +18,13 @@ import {
   MapPin,
   Navigation,
   Pin as PinIcon,
+  Plus,
   RefreshCw,
   Send,
   Sheet,
   Trash2,
   Video,
+  Wrench,
 } from "lucide-react";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -296,25 +298,37 @@ export function SchedulingHubPanel() {
   const [aiQuery, setAiQuery] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiReply, setAiReply] = useState("");
+  const [aiToolsUsed, setAiToolsUsed] = useState<Array<{ name: string; status: string }>>([]);
   const [aiProposals, setAiProposals] = useState<ProposedWorkspaceAction[]>([]);
   const [aiExecuted, setAiExecuted] = useState<number[]>([]);
 
   const [executionLog, setExecutionLog] = useState<string[]>([]);
+  const lastFacilityIdRef = useRef<string | null>(null);
+  const lastRouteKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (selectedFacility) {
-      setLocation(`${selectedFacility.name}, ${selectedFacility.address}`);
-      if (!title.trim()) {
-        setTitle(`Care coordination: ${selectedFacility.name}`);
+      if (lastFacilityIdRef.current !== selectedFacility.id) {
+        lastFacilityIdRef.current = selectedFacility.id;
+        setLocation(`${selectedFacility.name}, ${selectedFacility.address}`);
+        setTitle((prev) => (prev.trim() ? prev : `Care coordination: ${selectedFacility.name}`));
       }
+    } else {
+      lastFacilityIdRef.current = null;
     }
-  }, [selectedFacility, title]);
+  }, [selectedFacility]);
 
   useEffect(() => {
-    if (activeRoute && !title.trim()) {
-      setTitle(`${activeRoute.priority.toUpperCase()} review follow-up`);
+    if (activeRoute) {
+      const routeKey = `${activeRoute.priority}:${activeRoute.route}`;
+      if (lastRouteKeyRef.current !== routeKey) {
+        lastRouteKeyRef.current = routeKey;
+        setTitle((prev) => (prev.trim() ? prev : `${activeRoute.priority.toUpperCase()} review follow-up`));
+      }
+    } else {
+      lastRouteKeyRef.current = null;
     }
-  }, [activeRoute, title]);
+  }, [activeRoute]);
 
   const loadSchedulingData = useCallback(async () => {
     if (!workspaceToken) return;
@@ -687,20 +701,22 @@ export function SchedulingHubPanel() {
     });
   }
 
-  async function runAiScheduleAssistant(e: FormEvent) {
-    e.preventDefault();
-    if (!aiQuery.trim() || aiBusy || !workspaceToken) return;
+  async function submitAiSchedulePrompt(promptText: string) {
+    const clean = promptText.trim();
+    if (!clean || aiBusy || !workspaceToken) return;
     setAiBusy(true);
     setError("");
+    setAiQuery(clean);
     try {
       const data = await workspaceFetch<{
         reply?: string;
+        toolsUsed?: Array<{ name: string; status: string }>;
         pendingActions?: ProposedWorkspaceAction[];
         workspaceAuthExpired?: boolean;
       }>("/api/ai/assistant", {
         method: "POST",
         body: JSON.stringify({
-          message: aiQuery.trim(),
+          message: clean,
           context: {
             page: "scheduling",
             selectedFacility: selectedFacility?.name || null,
@@ -710,6 +726,7 @@ export function SchedulingHubPanel() {
       });
       if (data.workspaceAuthExpired) handleWorkspaceAuthExpired();
       setAiReply(data.reply || "");
+      setAiToolsUsed(data.toolsUsed ?? []);
       setAiProposals(data.pendingActions ?? []);
       setAiExecuted([]);
     } catch (err) {
@@ -717,6 +734,49 @@ export function SchedulingHubPanel() {
     } finally {
       setAiBusy(false);
     }
+  }
+
+  function runAiScheduleAssistant(e: FormEvent) {
+    e.preventDefault();
+    void submitAiSchedulePrompt(aiQuery);
+  }
+
+  function handleCreateTrackerSheet() {
+    requestConfirm({
+      title: "Create Schedule Tracker Sheet",
+      description: "Create a new Google Sheets schedule log in Google Drive and select it for logging.",
+      confirmLabel: "Create Sheet",
+      details: [
+        { label: "Title", value: "MediCard Schedule Tracker" },
+        { label: "Columns", value: "Timestamp, Session, Priority, Facility, Link" },
+      ],
+      onConfirm: async () => {
+        const created = await workspaceFetch<{
+          spreadsheetId: string;
+          title: string;
+          spreadsheetUrl: string;
+        }>("/api/workspace/sheets", {
+          method: "POST",
+          body: JSON.stringify({
+            action: "create",
+            title: "MediCard Schedule Tracker",
+            headers: ["Timestamp", "Session", "Priority", "Facility", "Link"],
+          }),
+        });
+        if (created.spreadsheetId) {
+          setSelectedSheetId(created.spreadsheetId);
+          await pinLink({
+            kind: "sheet",
+            title: created.title || "MediCard Schedule Tracker",
+            externalId: created.spreadsheetId,
+            externalUrl:
+              created.spreadsheetUrl ||
+              `https://docs.google.com/spreadsheets/d/${created.spreadsheetId}/edit`,
+          });
+        }
+        await loadSchedulingData();
+      },
+    });
   }
 
   function confirmAiProposal(idx: number, action: ProposedWorkspaceAction) {
@@ -992,21 +1052,30 @@ export function SchedulingHubPanel() {
               </span>
             </label>
             {logToSheet && (
-              <select
-                className="ws-select"
-                value={selectedSheetId}
-                onChange={(e) => setSelectedSheetId(e.target.value)}
-              >
-                {sheetFiles.length === 0 ? (
-                  <option value="">No spreadsheets found in Drive</option>
-                ) : (
-                  sheetFiles.map((sf) => (
-                    <option key={sf.id} value={sf.id}>
-                      {sf.name || "Untitled Sheet"}
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="inline-form">
+                <select
+                  className="ws-select"
+                  value={selectedSheetId}
+                  onChange={(e) => setSelectedSheetId(e.target.value)}
+                >
+                  {sheetFiles.length === 0 ? (
+                    <option value="">No spreadsheets found in Drive</option>
+                  ) : (
+                    sheetFiles.map((sf) => (
+                      <option key={sf.id} value={sf.id}>
+                        {sf.name || "Untitled Sheet"}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={handleCreateTrackerSheet}
+                >
+                  <Plus size={13} /> New Tracker Sheet
+                </button>
+              </div>
             )}
 
             <label className="check-row">
@@ -1298,7 +1367,24 @@ export function SchedulingHubPanel() {
             </div>
           </div>
 
-          <form className="inline-form" onSubmit={(e) => void runAiScheduleAssistant(e)}>
+          <div className="chip-row">
+            {[
+              "Check my Calendar and Tasks, then propose a 30-minute clinic sync with Meet tomorrow.",
+              "Draft a care coordination follow-up task based on my upcoming schedule.",
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                className="filter-chip"
+                disabled={aiBusy}
+                onClick={() => void submitAiSchedulePrompt(chip)}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          <form className="inline-form" onSubmit={runAiScheduleAssistant}>
             <input
               placeholder="e.g., Check my calendar tomorrow and propose a 30m clinic sync with Meet"
               value={aiQuery}
@@ -1314,6 +1400,16 @@ export function SchedulingHubPanel() {
             <div className="ai-turn assistant mt-form">
               <div className="ai-turn-role">AI Scheduling Coordinator</div>
               <div className="ai-turn-text">{aiReply}</div>
+              {aiToolsUsed.length > 0 && (
+                <div className="tool-trace-row">
+                  {aiToolsUsed.map((tool, tIdx) => (
+                    <span key={`${tool.name}-${tIdx}`} className={`tool-pill ${tool.status}`}>
+                      <Wrench size={11} />
+                      {tool.name}
+                    </span>
+                  ))}
+                </div>
+              )}
               {aiProposals.length > 0 && (
                 <div className="proposal-list">
                   {aiProposals.map((act, idx) => (

@@ -35,6 +35,29 @@ import { SelectedFacility } from "./CareNetworkMapPanel";
 import { ConfirmActionModal, ConfirmActionRequest } from "./ConfirmActionModal";
 import { QuotaBanner } from "./QuotaBanner";
 
+export interface AssistantProposedAction {
+  actionType:
+    | "send_email"
+    | "create_calendar_event"
+    | "create_task"
+    | "create_doc"
+    | "append_doc"
+    | "create_sheet"
+    | "append_sheet_row"
+    | "create_meet_space";
+  summary: string;
+  payload: Record<string, unknown>;
+}
+
+export interface AssistantTurnRecord {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  toolsUsed?: Array<{ name: string; status: string }>;
+  pendingActions?: AssistantProposedAction[];
+  executedIndexes?: number[];
+}
+
 interface MediCardContextValue {
   mapsApiKey: string;
   firebaseUser: User | null;
@@ -49,6 +72,10 @@ interface MediCardContextValue {
   setSelectedFacility: (facility: SelectedFacility | null) => void;
   activeRoute: RoutingResult | null;
   setActiveRoute: (route: RoutingResult | null) => void;
+  aiTurns: AssistantTurnRecord[];
+  setAiTurns: React.Dispatch<React.SetStateAction<AssistantTurnRecord[]>>;
+  aiInteractionId: string | null;
+  setAiInteractionId: (id: string | null) => void;
   refreshFirestoreData: () => Promise<void>;
   saveWorkflow: (input: {
     title: string;
@@ -281,6 +308,8 @@ export function MediCardProvider({
   const [workspaceLinks, setWorkspaceLinks] = useState<WorkspaceLinkRecord[]>([]);
   const [selectedFacility, setSelectedFacility] = useState<SelectedFacility | null>(null);
   const [activeRoute, setActiveRoute] = useState<RoutingResult | null>(null);
+  const [aiTurns, setAiTurns] = useState<AssistantTurnRecord[]>([]);
+  const [aiInteractionId, setAiInteractionId] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
@@ -502,6 +531,8 @@ export function MediCardProvider({
     setWorkspaceLinks([]);
     setSelectedFacility(null);
     setActiveRoute(null);
+    setAiTurns([]);
+    setAiInteractionId(null);
     setGlobalError("");
   }, []);
 
@@ -549,6 +580,10 @@ export function MediCardProvider({
         setSelectedFacility,
         activeRoute,
         setActiveRoute,
+        aiTurns,
+        setAiTurns,
+        aiInteractionId,
+        setAiInteractionId,
         refreshFirestoreData,
         saveWorkflow,
         advanceWorkflow,
