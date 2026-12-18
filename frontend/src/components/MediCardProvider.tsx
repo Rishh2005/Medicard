@@ -1,7 +1,15 @@
 "use client";
 
 import { User } from "firebase/auth";
-import { Activity, ArrowUpRight, LockKeyhole } from "lucide-react";
+import {
+  Activity,
+  ArrowUpRight,
+  Database,
+  Fingerprint,
+  LockKeyhole,
+  Mail,
+  UserPlus,
+} from "lucide-react";
 import {
   Component,
   createContext,
@@ -14,11 +22,21 @@ import {
   useRef,
   useState,
 } from "react";
-import { healthCheck, RoutingResult, signIn as legacySignIn } from "@/lib/api";
+import {
+  AuthAccountSummary,
+  getAuthStatus,
+  healthCheck,
+  RoutingResult,
+  signInAccount,
+  signInWithCredential,
+  signUpAccount,
+} from "@/lib/api";
 import {
   CareWorkflowRecord,
   createCareWorkflow,
   createWorkspaceLink,
+  emailSignIn,
+  emailSignUp,
   ensureUserProfile,
   googleSignIn,
   initAuth,
@@ -61,6 +79,7 @@ export interface AssistantTurnRecord {
 interface MediCardContextValue {
   mapsApiKey: string;
   firebaseUser: User | null;
+  accountUser: AuthAccountSummary | null;
   workspaceToken: string | null;
   clinicalToken: string;
   serviceStatus: "checking" | "operational" | "unavailable";
@@ -152,32 +171,146 @@ class WorkspaceErrorBoundary extends Component<
   }
 }
 
+type AuthMode = "signin" | "signup";
+type SignInMethod = "sql" | "firebase-email" | "credential";
+type SignUpMethod = "sql" | "firebase-email";
+
 function SignedOutLanding({
   onGoogleSignIn,
-  onLegacyLogin,
+  onAccountSuccess,
+  onFirebaseEmailAuth,
   isSigningIn,
   notice,
 }: {
   onGoogleSignIn: () => Promise<void>;
-  onLegacyLogin: (token: string) => void;
+  onAccountSuccess: (token: string, user: AuthAccountSummary) => void;
+  onFirebaseEmailAuth: (user: User, idToken: string, infoNotice?: string) => Promise<void>;
   isSigningIn: boolean;
   notice: string | null;
 }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [legacyError, setLegacyError] = useState("");
-  const [legacyBusy, setLegacyBusy] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthMode>("signin");
+  const [signInMethod, setSignInMethod] = useState<SignInMethod>("sql");
+  const [signUpMethod, setSignUpMethod] = useState<SignUpMethod>("sql");
+  const [hasAccounts, setHasAccounts] = useState(true);
+  const [trustedIssuer, setTrustedIssuer] = useState("trusted-clinic");
 
-  async function submitLegacy(event: FormEvent) {
+  // Shared SQL / Email inputs
+  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [role, setRole] = useState<"clinician" | "coordinator" | "admin">("clinician");
+  const [credentialText, setCredentialText] = useState("");
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void getAuthStatus().then((status) => {
+      setHasAccounts(status.hasAccounts);
+      setTrustedIssuer(status.trustedIssuer);
+      if (!status.hasAccounts) {
+        setRole("admin");
+      }
+    });
+  }, []);
+
+  async function handleSqlSignIn(event: FormEvent) {
     event.preventDefault();
-    setLegacyBusy(true);
-    setLegacyError("");
+    setBusy(true);
+    setFormError("");
     try {
-      onLegacyLogin(await legacySignIn(username, password));
+      const { accessToken, user } = await signInAccount(username, password);
+      onAccountSuccess(accessToken, user);
     } catch (reason) {
-      setLegacyError(reason instanceof Error ? reason.message : "Sign-in failed");
+      setFormError(reason instanceof Error ? reason.message : "Sign-in failed");
     } finally {
-      setLegacyBusy(false);
+      setBusy(false);
+    }
+  }
+
+  async function handleSqlSignUp(event: FormEvent) {
+    event.preventDefault();
+    setFormError("");
+    if (password !== confirmPassword) {
+      setFormError("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { accessToken, user } = await signUpAccount({
+        username,
+        password,
+        displayName,
+        role,
+      });
+      onAccountSuccess(accessToken, user);
+    } catch (reason) {
+      setFormError(reason instanceof Error ? reason.message : "Sign-up failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleFirebaseEmailSignIn(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    try {
+      const { user, idToken } = await emailSignIn(username, password);
+      await onFirebaseEmailAuth(
+        user,
+        idToken,
+        user.emailVerified
+          ? undefined
+          : "Verify your email address to unlock cloud workflow sync."
+      );
+    } catch (reason) {
+      setFormError(reason instanceof Error ? reason.message : "Firebase email sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleFirebaseEmailSignUp(event: FormEvent) {
+    event.preventDefault();
+    setFormError("");
+    if (password !== confirmPassword) {
+      setFormError("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { user, idToken, verificationSent } = await emailSignUp(
+        username,
+        password,
+        displayName
+      );
+      await onFirebaseEmailAuth(
+        user,
+        idToken,
+        verificationSent
+          ? "Account created. Check your inbox for the verification email to unlock cloud workflow sync."
+          : "Account created."
+      );
+    } catch (reason) {
+      setFormError(reason instanceof Error ? reason.message : "Firebase sign-up failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCredentialLogin(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    try {
+      const parsed = JSON.parse(credentialText);
+      const { accessToken, user } = await signInWithCredential(parsed);
+      onAccountSuccess(accessToken, user);
+    } catch (reason) {
+      setFormError(reason instanceof Error ? reason.message : "Invalid signed credential");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -191,10 +324,10 @@ function SignedOutLanding({
         <h1>
           Clinical coordination,
           <br />
-          <span>connected to Workspace.</span>
+          <span>your way in.</span>
         </h1>
         <p className="muted">
-          Sign in with Google to connect Calendar, Meet, Tasks, Gmail, Sheets, and Docs alongside MediCard scheduling, facility mapping, clinical routing, and AI coordination.
+          Choose Google Workspace SSO, an encrypted SQL account, Firebase Email, or a signed clinical credential. Initial databases start clean and empty.
         </p>
 
         {notice && (
@@ -207,7 +340,7 @@ function SignedOutLanding({
           type="button"
           className="gsi-material-button"
           onClick={() => void onGoogleSignIn()}
-          disabled={isSigningIn}
+          disabled={isSigningIn || busy}
         >
           <div className="gsi-material-button-state" />
           <div className="gsi-material-button-content-wrapper">
@@ -238,53 +371,341 @@ function SignedOutLanding({
               </svg>
             </div>
             <span className="gsi-material-button-contents">
-              {isSigningIn ? "Connecting Google…" : "Sign in with Google"}
+              {isSigningIn ? "Connecting Google…" : authMode === "signin" ? "Continue with Google" : "Sign up with Google"}
             </span>
           </div>
         </button>
 
-        <details className="legacy-login-details">
-          <summary>Or sign in with MediCard administrator account</summary>
-          <form className="login-form" onSubmit={submitLegacy}>
-            <label>
-              Account
-              <input
-                autoComplete="username"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </label>
-            {legacyError && (
-              <p className="error-message" role="alert">
-                {legacyError}
-              </p>
+        <div className="auth-divider">
+          <span>OR USE ACCOUNT OPTIONS</span>
+        </div>
+
+        <div className="auth-mode-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === "signin"}
+            className={`auth-mode-tab ${authMode === "signin" ? "active" : ""}`}
+            onClick={() => {
+              setAuthMode("signin");
+              setFormError("");
+            }}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={authMode === "signup"}
+            className={`auth-mode-tab ${authMode === "signup" ? "active" : ""}`}
+            onClick={() => {
+              setAuthMode("signup");
+              setFormError("");
+            }}
+          >
+            <UserPlus size={13} /> Create Account
+          </button>
+        </div>
+
+        {authMode === "signin" ? (
+          <>
+            <div className="chip-row">
+              <button
+                type="button"
+                className={`filter-chip ${signInMethod === "sql" ? "active" : ""}`}
+                onClick={() => {
+                  setSignInMethod("sql");
+                  setFormError("");
+                }}
+              >
+                <Database size={12} /> MediCard SQL
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${signInMethod === "firebase-email" ? "active" : ""}`}
+                onClick={() => {
+                  setSignInMethod("firebase-email");
+                  setFormError("");
+                }}
+              >
+                <Mail size={12} /> Email &amp; Password
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${signInMethod === "credential" ? "active" : ""}`}
+                onClick={() => {
+                  setSignInMethod("credential");
+                  setFormError("");
+                }}
+              >
+                <Fingerprint size={12} /> Identity Key
+              </button>
+            </div>
+
+            {signInMethod === "sql" && (
+              <form className="login-form" onSubmit={handleSqlSignIn}>
+                {!hasAccounts && (
+                  <small className="auth-hint">
+                    Database is empty. Switch to Create Account to register the first workspace administrator.
+                  </small>
+                )}
+                <label>
+                  Username or Email
+                  <input
+                    autoComplete="username"
+                    placeholder="clinician@hospital.org"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Enter password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                  />
+                </label>
+                {formError && (
+                  <p className="error-message" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <button className="primary-button full-width" disabled={busy}>
+                  {busy ? "Verifying…" : "Sign in to MediCard"}
+                  <ArrowUpRight size={15} />
+                </button>
+              </form>
             )}
-            <button className="secondary-button full-width" disabled={legacyBusy}>
-              {legacyBusy ? "Verifying…" : "Sign in with account"}
-              <ArrowUpRight size={15} />
-            </button>
-          </form>
-        </details>
+
+            {signInMethod === "firebase-email" && (
+              <form className="login-form" onSubmit={handleFirebaseEmailSignIn}>
+                <label>
+                  Email address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@clinic.org"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Password
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder="Firebase password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    required
+                  />
+                </label>
+                {formError && (
+                  <p className="error-message" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <button className="primary-button full-width" disabled={busy}>
+                  {busy ? "Signing in…" : "Sign in with Email"}
+                  <ArrowUpRight size={15} />
+                </button>
+              </form>
+            )}
+
+            {signInMethod === "credential" && (
+              <form className="login-form" onSubmit={handleCredentialLogin}>
+                <label>
+                  Signed Credential JSON (issuer: {trustedIssuer})
+                  <textarea
+                    className="credential-input"
+                    placeholder='{"issuer":"trusted-clinic","subject":"clinician","expires_at":...,"signature":"..."}'
+                    value={credentialText}
+                    onChange={(e) => setCredentialText(e.target.value)}
+                    required
+                  />
+                </label>
+                {formError && (
+                  <p className="error-message" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <button className="primary-button full-width" disabled={busy}>
+                  {busy ? "Verifying signature…" : "Verify & Sign in"}
+                  <ArrowUpRight size={15} />
+                </button>
+              </form>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="chip-row">
+              <button
+                type="button"
+                className={`filter-chip ${signUpMethod === "sql" ? "active" : ""}`}
+                onClick={() => {
+                  setSignUpMethod("sql");
+                  setFormError("");
+                }}
+              >
+                <Database size={12} /> MediCard SQL Account
+              </button>
+              <button
+                type="button"
+                className={`filter-chip ${signUpMethod === "firebase-email" ? "active" : ""}`}
+                onClick={() => {
+                  setSignUpMethod("firebase-email");
+                  setFormError("");
+                }}
+              >
+                <Mail size={12} /> Email Account (Firebase)
+              </button>
+            </div>
+
+            {signUpMethod === "sql" ? (
+              <form className="login-form" onSubmit={handleSqlSignUp}>
+                <label>
+                  Full Name
+                  <input
+                    placeholder="Dr. Jordan Ellis"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Username or Email
+                  <input
+                    autoComplete="username"
+                    placeholder="jordan.ellis"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Role
+                  <select
+                    className="ws-select"
+                    value={role}
+                    onChange={(e) =>
+                      setRole(e.target.value as "clinician" | "coordinator" | "admin")
+                    }
+                  >
+                    {!hasAccounts && (
+                      <option value="admin">First-Run Administrator (Full access)</option>
+                    )}
+                    <option value="clinician">Clinician</option>
+                    <option value="coordinator">Care Coordinator</option>
+                  </select>
+                </label>
+                <label>
+                  Password (min 8 chars)
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Confirm Password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                {formError && (
+                  <p className="error-message" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <button className="primary-button full-width" disabled={busy}>
+                  {busy ? "Creating SQL account…" : "Create Account & Enter"}
+                  <ArrowUpRight size={15} />
+                </button>
+              </form>
+            ) : (
+              <form className="login-form" onSubmit={handleFirebaseEmailSignUp}>
+                <label>
+                  Full Name
+                  <input
+                    placeholder="Dr. Jordan Ellis"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Email address
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@clinic.org"
+                    value={username}
+                    onChange={(e) => setUsername(eventValueOr(e.target.value))}
+                    required
+                  />
+                </label>
+                <label>
+                  Password (min 8 chars)
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                <label>
+                  Confirm Password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    required
+                  />
+                </label>
+                {formError && (
+                  <p className="error-message" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <button className="primary-button full-width" disabled={busy}>
+                  {busy ? "Creating Firebase account…" : "Create Email Account"}
+                  <ArrowUpRight size={15} />
+                </button>
+              </form>
+            )}
+          </>
+        )}
 
         <div className="login-foot">
-          <LockKeyhole size={14} /> Token held strictly in memory · Confirmation required for Workspace writes
+          <LockKeyhole size={14} /> Server keys auto-managed · Tokens held strictly in memory
         </div>
       </div>
       <div className="login-orbit orbit-one" />
       <div className="login-orbit orbit-two" />
     </main>
   );
+}
+
+function eventValueOr(v: string): string {
+  return v;
 }
 
 export function MediCardProvider({
@@ -297,6 +718,7 @@ export function MediCardProvider({
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [accountUser, setAccountUser] = useState<AuthAccountSummary | null>(null);
   const [workspaceToken, setWorkspaceToken] = useState<string | null>(null);
   const [clinicalToken, setClinicalToken] = useState<string>("");
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -347,11 +769,13 @@ export function MediCardProvider({
         setWorkspaceToken(accessToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
-        void ensureUserProfile(signedInUser)
-          .then(() => loadFirestoreData(signedInUser.uid))
-          .catch((reason) => {
-            setGlobalError(reason instanceof Error ? reason.message : "Failed to sync clinician profile.");
-          });
+        if (signedInUser.emailVerified) {
+          void ensureUserProfile(signedInUser)
+            .then(() => loadFirestoreData(signedInUser.uid))
+            .catch((reason) => {
+              setGlobalError(reason instanceof Error ? reason.message : "Failed to sync clinician profile.");
+            });
+        }
       },
       () => {
         setFirebaseUser(null);
@@ -363,6 +787,19 @@ export function MediCardProvider({
     return unsubscribe;
   }, [loadFirestoreData]);
 
+  const exchangeFirebaseToken = useCallback(async (idToken: string) => {
+    const exchangeRes = await fetch("/api/v1/auth/firebase", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken }),
+      cache: "no-store",
+    });
+    if (exchangeRes.ok) {
+      const tokenData = (await exchangeRes.json()) as { access_token?: string };
+      if (tokenData.access_token) setClinicalToken(tokenData.access_token);
+    }
+  }, []);
+
   const handleGoogleLogin = useCallback(async () => {
     setIsSigningIn(true);
     setAuthNotice(null);
@@ -371,22 +808,16 @@ export function MediCardProvider({
       const res = await googleSignIn();
       if (!res) return;
       setFirebaseUser(res.user);
+      setAccountUser(null);
       setWorkspaceToken(res.accessToken);
       setNeedsAuth(false);
 
-      const exchangeRes = await fetch("/api/v1/auth/firebase", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idToken: res.idToken }),
-        cache: "no-store",
-      });
-      if (exchangeRes.ok) {
-        const tokenData = (await exchangeRes.json()) as { access_token?: string };
-        if (tokenData.access_token) setClinicalToken(tokenData.access_token);
-      }
+      await exchangeFirebaseToken(res.idToken);
 
-      await ensureUserProfile(res.user);
-      await loadFirestoreData(res.user.uid);
+      if (res.user.emailVerified) {
+        await ensureUserProfile(res.user);
+        await loadFirestoreData(res.user.uid);
+      }
     } catch (err) {
       console.error("Google sign-in failed:", err);
       const message =
@@ -397,12 +828,37 @@ export function MediCardProvider({
     } finally {
       setIsSigningIn(false);
     }
-  }, [loadFirestoreData]);
+  }, [exchangeFirebaseToken, loadFirestoreData]);
 
-  function handleLegacyLogin(token: string) {
+  const handleFirebaseEmailAuth = useCallback(
+    async (user: User, idToken: string, infoNotice?: string) => {
+      setFirebaseUser(user);
+      setAccountUser({
+        username: user.email || user.uid,
+        displayName: user.displayName || user.email || "Clinician",
+        role: "clinician",
+        scopes: [],
+      });
+      setWorkspaceToken(null);
+      setNeedsAuth(false);
+      setIsCheckingAuth(false);
+      if (infoNotice) setGlobalError(infoNotice);
+      await exchangeFirebaseToken(idToken);
+      if (user.emailVerified) {
+        await ensureUserProfile(user);
+        await loadFirestoreData(user.uid);
+      }
+    },
+    [exchangeFirebaseToken, loadFirestoreData]
+  );
+
+  function handleAccountSuccess(token: string, user: AuthAccountSummary) {
+    setAccountUser(user);
     setClinicalToken(token);
     setNeedsAuth(false);
     setIsCheckingAuth(false);
+    setAuthNotice(null);
+    setGlobalError("");
   }
 
   const handleWorkspaceAuthExpired = useCallback(() => {
@@ -524,6 +980,7 @@ export function MediCardProvider({
   const signOut = useCallback(async () => {
     await logout();
     setFirebaseUser(null);
+    setAccountUser(null);
     setWorkspaceToken(null);
     setClinicalToken("");
     setNeedsAuth(true);
@@ -556,7 +1013,8 @@ export function MediCardProvider({
         <QuotaBanner />
         <SignedOutLanding
           onGoogleSignIn={handleGoogleLogin}
-          onLegacyLogin={handleLegacyLogin}
+          onAccountSuccess={handleAccountSuccess}
+          onFirebaseEmailAuth={handleFirebaseEmailAuth}
           isSigningIn={isSigningIn}
           notice={authNotice}
         />
@@ -569,6 +1027,7 @@ export function MediCardProvider({
       value={{
         mapsApiKey,
         firebaseUser,
+        accountUser,
         workspaceToken,
         clinicalToken,
         serviceStatus,

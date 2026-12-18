@@ -1,6 +1,29 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { AuthUserAccount, getConfig, MediCardConfig } from "./config";
+import { findSqlUser } from "./polyglot";
+
+export function hashPasswordScrypt(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyScryptHash(storedHash: string, password: string): boolean {
+  const parts = storedHash.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, salt, expectedHex] = parts;
+  if (!salt || !expectedHex) return false;
+  try {
+    const expected = Buffer.from(expectedHex, "hex");
+    if (expected.length === 0) return false;
+    const derived = crypto.scryptSync(password, salt, expected.length);
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
 
 function verifyWerkzeugPbkdf2(storedHash: string, password: string): boolean {
   const parts = storedHash.split("$");
@@ -22,18 +45,39 @@ function verifyWerkzeugPbkdf2(storedHash: string, password: string): boolean {
   }
 }
 
+export function verifyPasswordHash(storedHash: string, password: string): boolean {
+  if (storedHash.startsWith("scrypt:")) {
+    return verifyScryptHash(storedHash, password);
+  }
+  return verifyWerkzeugPbkdf2(storedHash, password);
+}
+
 export function authenticateUser(
   username: string,
   password: string,
   users: Record<string, AuthUserAccount>
-): string[] | null {
+): { scopes: string[]; displayName?: string; role?: string } | null {
+  const sqlUser = findSqlUser(username);
+  if (sqlUser) {
+    if (!verifyPasswordHash(sqlUser.passwordHash, password)) return null;
+    return {
+      scopes: sqlUser.scopes,
+      displayName: sqlUser.displayName,
+      role: sqlUser.role,
+    };
+  }
+
   const account = users[username];
   if (!account || typeof account.password_hash !== "string") return null;
-  if (!verifyWerkzeugPbkdf2(account.password_hash, password)) return null;
+  if (!verifyPasswordHash(account.password_hash, password)) return null;
   if (!Array.isArray(account.scopes) || !account.scopes.every((s) => typeof s === "string")) {
     return null;
   }
-  return account.scopes;
+  return {
+    scopes: account.scopes,
+    displayName: account.displayName || username,
+    role: account.role || "clinician",
+  };
 }
 
 export function issueToken(username: string, scopes: string[], config: MediCardConfig): string {

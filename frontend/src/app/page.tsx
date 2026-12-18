@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ClipboardList,
+  Database,
   ExternalLink,
   Fingerprint,
   Layers,
@@ -198,6 +199,19 @@ export default function OverviewPage() {
             <h3>Clinical &amp; Identity</h3>
             <p>
               FHIR record lookup, sovereign identity QR encryption and scanning, deterministic clinical review routing, and care workflows.
+            </p>
+          </div>
+          <ArrowUpRight size={16} className="module-arrow" />
+        </Link>
+
+        <Link href="/data-fabric" className="module-card">
+          <div className="icon-tile green">
+            <Database size={18} />
+          </div>
+          <div>
+            <h3>Data &amp; Search</h3>
+            <p>
+              PostgreSQL transactions, MongoDB flexible schemas, Redis fast cache, Cassandra heavy writes, Elasticsearch search, and Neo4j relationships.
             </p>
           </div>
           <ArrowUpRight size={16} className="module-arrow" />

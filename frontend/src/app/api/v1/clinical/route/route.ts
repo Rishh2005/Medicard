@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyBearerScope } from "@/lib/server/auth";
+import { cassandraWriteEvent, neo4jUpsertRelation } from "@/lib/server/polyglot";
 import { routeClinicalInput } from "@/lib/server/routing";
 import { recordAuditEvent } from "@/lib/server/store";
 
@@ -23,6 +24,25 @@ export async function POST(request: NextRequest) {
   try {
     const result = routeClinicalInput(payload as Record<string, unknown>);
     const requestId = request.headers.get("x-request-id")?.slice(0, 80) || "";
+
+    cassandraWriteEvent({
+      partitionKey: "clinical-routing",
+      eventType: "REVIEW_ROUTE_EVALUATED",
+      actor: auth.user,
+      payload: { route: result.route, priority: result.priority },
+      indexForSearch: true,
+    });
+
+    neo4jUpsertRelation({
+      fromId: `clinician:${auth.user}`,
+      fromLabel: auth.user,
+      fromType: "Clinician",
+      relType: "ROUTED_TO",
+      toId: `queue:${result.route}`,
+      toLabel: result.route.replaceAll("_", " "),
+      toType: "Queue",
+    });
+
     recordAuditEvent("clinical_route_requested", auth.user, {
       route: result.route,
       request_id: requestId,

@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 export interface AuthUserAccount {
   password_hash: string;
   scopes: string[];
+  role?: string;
+  displayName?: string;
 }
 
 export interface MediCardConfig {
@@ -13,6 +15,7 @@ export interface MediCardConfig {
   PATIENT_HMAC_KEY: string;
   DATA_ENCRYPTION_KEY: string;
   IDENTITY_PUBLIC_KEY: string;
+  IDENTITY_PRIVATE_KEY: string | null;
   IDENTITY_TRUSTED_ISSUER: string;
   AUTH_USERS: Record<string, AuthUserAccount>;
 }
@@ -24,12 +27,6 @@ const ALLOWED_SCOPES = new Set([
   "clinical:route",
   "identity:verify",
 ]);
-
-function createPbkdf2Hash(password: string, iterations = 100000): string {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.pbkdf2Sync(password, salt, iterations, 32, "sha256").toString("hex");
-  return `pbkdf2:sha256:${iterations}$${salt}$${derived}`;
-}
 
 function parseUsersJson(raw: string | undefined): Record<string, AuthUserAccount> | null {
   if (!raw || !raw.trim()) return null;
@@ -44,7 +41,7 @@ function parseUsersJson(raw: string | undefined): Record<string, AuthUserAccount
       const acct = account as Record<string, unknown>;
       if (
         typeof acct.password_hash === "string" &&
-        acct.password_hash.startsWith("pbkdf2:sha256:") &&
+        (acct.password_hash.startsWith("pbkdf2:sha256:") || acct.password_hash.startsWith("scrypt:")) &&
         Array.isArray(acct.scopes) &&
         acct.scopes.length > 0 &&
         acct.scopes.every((s) => typeof s === "string" && ALLOWED_SCOPES.has(s))
@@ -84,26 +81,19 @@ export function getConfig(): MediCardConfig {
       : crypto.randomBytes(32).toString("base64url");
 
   let identityPublicKey = process.env.IDENTITY_PUBLIC_KEY?.trim() || "";
+  let identityPrivateKey: string | null = process.env.IDENTITY_PRIVATE_KEY?.trim() || null;
+
   if (!identityPublicKey) {
-    const { publicKey } = crypto.generateKeyPairSync("ed25519");
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
     const spki = publicKey.export({ format: "der", type: "spki" });
     identityPublicKey = spki.subarray(-32).toString("base64url");
+    identityPrivateKey = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   }
 
   const parsedTtl = Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || "900", 10);
   const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 60 && parsedTtl <= 3600 ? parsedTtl : 900;
 
   const envUsers = parseUsersJson(process.env.MEDICARD_AUTH_USERS_JSON);
-  const authUsers: Record<string, AuthUserAccount> = envUsers ?? {
-    clinician: {
-      password_hash: createPbkdf2Hash("medicard-demo"),
-      scopes: ["records:read", "records:write", "clinical:route", "identity:verify"],
-    },
-    admin: {
-      password_hash: createPbkdf2Hash("medicard-admin"),
-      scopes: ["records:read", "records:read:full", "records:write", "clinical:route", "identity:verify"],
-    },
-  };
 
   const config: MediCardConfig = {
     SECRET_KEY: secretKey,
@@ -113,8 +103,9 @@ export function getConfig(): MediCardConfig {
     PATIENT_HMAC_KEY: patientHmacKey,
     DATA_ENCRYPTION_KEY: dataEncryptionKey,
     IDENTITY_PUBLIC_KEY: identityPublicKey,
+    IDENTITY_PRIVATE_KEY: identityPrivateKey,
     IDENTITY_TRUSTED_ISSUER: process.env.IDENTITY_TRUSTED_ISSUER || "trusted-clinic",
-    AUTH_USERS: authUsers,
+    AUTH_USERS: envUsers ?? {},
   };
 
   globalForConfig.__medicardConfig = config;

@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyBearerScope } from "@/lib/server/auth";
 import { getConfig } from "@/lib/server/config";
 import { decodeBase64Url, encryptJson, patientPseudonym } from "@/lib/server/crypto";
+import {
+  cassandraWriteEvent,
+  indexInElasticsearch,
+  neo4jUpsertRelation,
+  redisInvalidatePrefix,
+  runSqlTransaction,
+} from "@/lib/server/polyglot";
 import { getStore, recordAuditEvent } from "@/lib/server/store";
 
 export const dynamic = "force-dynamic";
@@ -45,6 +52,7 @@ export async function POST(request: NextRequest) {
   }
 
   const patients: Array<Record<string, unknown>> = [];
+  const resourceTypes: string[] = [];
   for (const item of bundle.entry) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return NextResponse.json({ error: "invalid_fhir_bundle" }, { status: 400 });
@@ -52,6 +60,9 @@ export async function POST(request: NextRequest) {
     const resource = (item as Record<string, unknown>).resource;
     if (resource && typeof resource === "object" && !Array.isArray(resource)) {
       const resObj = resource as Record<string, unknown>;
+      if (typeof resObj.resourceType === "string") {
+        resourceTypes.push(resObj.resourceType);
+      }
       if (resObj.resourceType === "Patient") {
         patients.push(resObj);
       }
@@ -80,13 +91,53 @@ export async function POST(request: NextRequest) {
     Buffer.from(patientKey, "utf8")
   );
   const store = getStore();
-  const recordId = store.nextRecordId++;
-  store.patientRecords.push({
-    id: recordId,
-    patientKey,
-    ciphertext: decodeBase64Url(encrypted.ciphertext),
-    nonce: decodeBase64Url(encrypted.nonce),
-    createdAt: new Date().toISOString(),
+  const { result: recordId } = runSqlTransaction(
+    {
+      tableName: "patient_records",
+      operation: "INSERT_FHIR_BUNDLE",
+      actor: auth.user,
+      entityRef: `patient:${patientKey.slice(0, 12)}`,
+      amountOrCount: bundle.entry.length,
+      payloadSummary: `Encrypted ${bundle.type} bundle (${resourceTypes.join(", ")})`,
+    },
+    () => {
+      const id = store.nextRecordId++;
+      store.patientRecords.push({
+        id,
+        patientKey,
+        ciphertext: decodeBase64Url(encrypted.ciphertext),
+        nonce: decodeBase64Url(encrypted.nonce),
+        createdAt: new Date().toISOString(),
+      });
+      return id;
+    }
+  );
+
+  redisInvalidatePrefix(`fhir:${patientKey}`);
+
+  cassandraWriteEvent({
+    partitionKey: "fhir-ingest",
+    eventType: "FHIR_BUNDLE_STORED",
+    actor: auth.user,
+    payload: { recordId, patientRef: patientKey.slice(0, 16), bundleType: bundle.type },
+  });
+
+  indexInElasticsearch({
+    id: `fhir:${recordId}`,
+    source: "fhir",
+    title: `FHIR Bundle #${recordId} (${bundle.type})`,
+    body: `Encrypted FHIR resources: ${resourceTypes.join(" ")} ref=${patientKey.slice(0, 16)}`,
+    tags: ["fhir", bundle.type, ...resourceTypes.map((r) => r.toLowerCase())],
+  });
+
+  neo4jUpsertRelation({
+    fromId: `clinician:${auth.user}`,
+    fromLabel: auth.user,
+    fromType: "Clinician",
+    relType: "STORED_RECORD",
+    toId: `patient_ref:${patientKey.slice(0, 12)}`,
+    toLabel: `PatientRef ${patientKey.slice(0, 8)}`,
+    toType: "PatientRef",
   });
 
   recordAuditEvent("fhir_bundle_stored", auth.user, {

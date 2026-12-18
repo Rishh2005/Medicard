@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import firebaseConfig from "../../../../../../../firebase-applet-config.json";
 import { issueToken } from "@/lib/server/auth";
 import { getConfig } from "@/lib/server/config";
+import { cassandraWriteEvent } from "@/lib/server/polyglot";
 
 export const dynamic = "force-dynamic";
 
@@ -46,14 +47,23 @@ export async function POST(request: NextRequest) {
     };
 
     const user = payload.users?.[0];
-    if (!user?.localId || !user.emailVerified) {
-      return NextResponse.json({ error: "unverified_firebase_user" }, { status: 401 });
+    if (!user?.localId) {
+      return NextResponse.json({ error: "invalid_firebase_token" }, { status: 401 });
     }
 
     const config = getConfig();
     const subject = user.email || user.localId;
-    const scopes = ["records:read", "records:write", "clinical:route", "identity:verify"];
+    const scopes = user.emailVerified
+      ? ["records:read", "records:write", "clinical:route", "identity:verify"]
+      : ["records:read", "records:write", "clinical:route"];
     const accessToken = issueToken(subject, scopes, config);
+
+    cassandraWriteEvent({
+      partitionKey: "auth-events",
+      eventType: "FIREBASE_TOKEN_EXCHANGE",
+      actor: subject,
+      payload: { emailVerified: Boolean(user.emailVerified) },
+    });
 
     return NextResponse.json(
       {
@@ -61,6 +71,7 @@ export async function POST(request: NextRequest) {
         token_type: "Bearer",
         expires_in: config.ACCESS_TOKEN_TTL_SECONDS,
         scopes,
+        emailVerified: Boolean(user.emailVerified),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );

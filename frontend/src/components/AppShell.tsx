@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CircleHelp,
   ClipboardList,
+  Database,
   Layers,
   LogOut,
   MapPin,
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { href: "/scheduling", label: "Scheduling hub", icon: CalendarClock, requiresWorkspace: false },
   { href: "/care-network", label: "Care network map", icon: MapPin, requiresWorkspace: false },
   { href: "/clinical", label: "Clinical & identity", icon: ClipboardList, requiresWorkspace: false },
+  { href: "/data-fabric", label: "Data & search", icon: Database, requiresWorkspace: false },
   { href: "/workspace", label: "Workspace hub", icon: Layers, requiresWorkspace: true },
   { href: "/assistant", label: "AI coordinator", icon: Bot, requiresWorkspace: true },
 ] as const;
@@ -29,6 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const {
     firebaseUser,
+    accountUser,
     workspaceToken,
     serviceStatus,
     globalError,
@@ -42,8 +45,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     NAV_ITEMS.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href))) ??
     NAV_ITEMS[0];
 
+  const userDisplay =
+    firebaseUser?.displayName ||
+    firebaseUser?.email ||
+    accountUser?.displayName ||
+    accountUser?.username ||
+    "Clinician";
+
   const initials =
-    (firebaseUser?.displayName || firebaseUser?.email || "MC")
+    userDisplay
       .split(/\s+/)
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase() || "")
@@ -90,7 +100,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="status-dot" />
             <span>
               <b>Secure session</b>
-              <small>{firebaseUser?.email || "Token held in memory"}</small>
+              <small>{firebaseUser?.email || accountUser?.username || "Token held in memory"}</small>
             </span>
           </div>
           <button type="button" className="nav-link logout" onClick={() => void signOut()}>

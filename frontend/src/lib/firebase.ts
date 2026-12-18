@@ -2,10 +2,14 @@
 
 import { getApp, getApps, initializeApp } from "firebase/app";
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
   signInWithPopup,
+  updateProfile,
   User,
 } from "firebase/auth";
 import {
@@ -156,20 +160,25 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+let isEmailAuthActive = false;
+
 export function initAuth(
-  onAuthSuccess?: (user: User, token: string) => void,
+  onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
 ) {
   return onAuthStateChanged(auth, async (user: User | null) => {
     if (user) {
       if (cachedAccessToken) {
         if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
+      } else if (isEmailAuthActive || user.providerData.some((p) => p.providerId === "password")) {
+        if (onAuthSuccess) onAuthSuccess(user, null);
       } else if (!isSigningIn) {
         cachedAccessToken = null;
         if (onAuthFailure) onAuthFailure();
       }
     } else {
       cachedAccessToken = null;
+      isEmailAuthActive = false;
       if (onAuthFailure) onAuthFailure();
     }
   });
@@ -186,6 +195,49 @@ export async function googleSignIn(): Promise<{ user: User; accessToken: string;
     cachedAccessToken = credential.accessToken;
     const idToken = await result.user.getIdToken();
     return { user: result.user, accessToken: cachedAccessToken, idToken };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function emailSignIn(
+  email: string,
+  password: string
+): Promise<{ user: User; idToken: string }> {
+  try {
+    isSigningIn = true;
+    isEmailAuthActive = true;
+    const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+    cachedAccessToken = null;
+    const idToken = await result.user.getIdToken();
+    return { user: result.user, idToken };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function emailSignUp(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<{ user: User; idToken: string; verificationSent: boolean }> {
+  try {
+    isSigningIn = true;
+    isEmailAuthActive = true;
+    const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    if (displayName.trim()) {
+      await updateProfile(result.user, { displayName: displayName.trim().slice(0, 120) });
+    }
+    let verificationSent = false;
+    try {
+      await sendEmailVerification(result.user);
+      verificationSent = true;
+    } catch {
+      verificationSent = false;
+    }
+    cachedAccessToken = null;
+    const idToken = await result.user.getIdToken(true);
+    return { user: result.user, idToken, verificationSent };
   } finally {
     isSigningIn = false;
   }

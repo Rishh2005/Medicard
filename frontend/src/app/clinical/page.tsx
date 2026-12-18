@@ -227,6 +227,23 @@ export default function ClinicalPage() {
     });
   }
 
+  function generateSampleCredential() {
+    if (!clinicalToken) {
+      setGlobalError("Clinical API token unavailable. Please sign in again.");
+      return;
+    }
+    void runAction("identity", async () => {
+      const result = await apiRequest<{ credential: Record<string, unknown> }>(
+        "/identity/sample",
+        clinicalToken,
+        {}
+      );
+      setIdentityInput(JSON.stringify(result.credential, null, 2));
+      setIdentity(null);
+      setQrEnvelope("");
+    });
+  }
+
   async function handleSaveWorkflow(event: FormEvent) {
     event.preventDefault();
     if (!firebaseUser) return;
@@ -291,18 +308,6 @@ export default function ClinicalPage() {
               <ArrowUpRight size={15} />
             </button>
           </form>
-          <div className="chip-row" style={{ marginTop: 10, marginBottom: 0 }}>
-            {["patient-1", "patient-42"].map((sampleId) => (
-              <button
-                key={sampleId}
-                type="button"
-                className="filter-chip"
-                onClick={() => setPatientId(sampleId)}
-              >
-                Sample: {sampleId}
-              </button>
-            ))}
-          </div>
           {records && (
             <div className="result-box">
               <div className="result-title">
@@ -382,6 +387,15 @@ export default function ClinicalPage() {
             onChange={(event) => setIdentityInput(event.target.value)}
           />
           <div className="identity-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={generateSampleCredential}
+              disabled={busy === "identity"}
+            >
+              <BadgeCheck size={15} />
+              Issue sample credential
+            </button>
             <button
               type="button"
               className="secondary-button"
