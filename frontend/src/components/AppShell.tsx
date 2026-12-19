@@ -24,7 +24,7 @@ const NAV_ITEMS = [
   { href: "/clinical", label: "Clinical & identity", icon: ClipboardList, requiresWorkspace: false },
   { href: "/data-fabric", label: "Data & search", icon: Database, requiresWorkspace: false },
   { href: "/workspace", label: "Workspace hub", icon: Layers, requiresWorkspace: true },
-  { href: "/assistant", label: "AI coordinator", icon: Bot, requiresWorkspace: true },
+  { href: "/assistant", label: "AI assistant", icon: Bot, requiresWorkspace: false },
 ] as const;
 
 export function AppShell({ children }: { children: ReactNode }) {

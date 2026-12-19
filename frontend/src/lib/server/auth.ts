@@ -166,3 +166,47 @@ export function verifyBearerScope(
     return { error: NextResponse.json({ error: "invalid_or_expired_token" }, { status: 401 }) };
   }
 }
+
+export function verifyTokenClaims(token: string): AuthContext | null {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+
+  const config = getConfig();
+  const [headerB64, payloadB64, sigB64] = parts;
+  try {
+    const expectedSig = crypto
+      .createHmac("sha256", Buffer.from(config.SECRET_KEY, "utf8"))
+      .update(`${headerB64}.${payloadB64}`)
+      .digest();
+    const actualSig = Buffer.from(sigB64, "base64url");
+    if (expectedSig.length !== actualSig.length || !crypto.timingSafeEqual(expectedSig, actualSig)) {
+      return null;
+    }
+
+    const headerObj = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf8")) as Record<string, unknown>;
+    if (headerObj.alg !== "HS256") return null;
+
+    const claims = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as Record<string, unknown>;
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      typeof claims.sub !== "string" ||
+      typeof claims.exp !== "number" ||
+      typeof claims.iat !== "number" ||
+      claims.iss !== config.JWT_ISSUER ||
+      claims.aud !== config.JWT_AUDIENCE ||
+      claims.exp <= now ||
+      (typeof claims.nbf === "number" && claims.nbf > now)
+    ) {
+      return null;
+    }
+
+    const scopes = Array.isArray(claims.scope)
+      ? claims.scope.filter((s): s is string => typeof s === "string")
+      : [];
+    return { user: claims.sub, scopes };
+  } catch {
+    return null;
+  }
+}
+

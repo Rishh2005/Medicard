@@ -55,6 +55,10 @@ import { QuotaBanner } from "./QuotaBanner";
 
 export interface AssistantProposedAction {
   actionType:
+    | "create_ticket"
+    | "create_refund"
+    | "approve_refund"
+    | "reject_refund"
     | "send_email"
     | "create_calendar_event"
     | "create_task"
@@ -64,6 +68,7 @@ export interface AssistantProposedAction {
     | "append_sheet_row"
     | "create_meet_space";
   summary: string;
+  requiresElevation?: boolean;
   payload: Record<string, unknown>;
 }
 
@@ -71,7 +76,23 @@ export interface AssistantTurnRecord {
   id: string;
   role: "user" | "assistant";
   text: string;
-  toolsUsed?: Array<{ name: string; status: string }>;
+  traceId?: string;
+  blocked?: boolean;
+  cacheHit?: boolean;
+  latencyMs?: number;
+  router?: {
+    tier: "easy" | "hard" | "blocked";
+    model: string;
+    reason?: string;
+  };
+  guardrails?: {
+    verdict: string;
+    piiRedactedCount: number;
+    piiTypes?: string[];
+    competitorFiltered?: boolean;
+  };
+  ragSources?: Array<{ docId: string; title: string; category: string; score: number }>;
+  toolsUsed?: Array<{ name: string; status: string; latencyMs?: number }>;
   pendingActions?: AssistantProposedAction[];
   executedIndexes?: number[];
 }

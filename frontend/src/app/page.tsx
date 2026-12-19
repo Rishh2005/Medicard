@@ -147,11 +147,10 @@ export default function OverviewPage() {
           <div className="metric-value">
             {workspaceToken ? `${workspaceLinks.length} Pinned` : "Protected"}
           </div>
-          <div className="metric-caption">Gmail, Docs, Sheets, Meet &amp; Gemini Coordinator</div>
+          <div className="metric-caption">RAG, MCP Tools, Guardrails, Cache &amp; Gemini Router</div>
           <div className="metric-foot">
-            <Link href={workspaceToken ? "/assistant" : "/clinical"} className="overview-card-link">
-              {workspaceToken ? "Launch AI Coordinator" : "Open Clinical Tools"}{" "}
-              <ArrowUpRight size={13} />
+            <Link href="/assistant" className="overview-card-link">
+              Launch AI Assistant <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
@@ -217,34 +216,32 @@ export default function OverviewPage() {
           <ArrowUpRight size={16} className="module-arrow" />
         </Link>
 
-        {workspaceToken && (
-          <>
-            <Link href="/workspace" className="module-card">
-              <div className="icon-tile">
-                <Layers size={18} />
-              </div>
-              <div>
-                <h3>Google Workspace Hub</h3>
-                <p>
-                  Full-screen Gmail inbox &amp; compose, Calendar, Tasks, Meet rooms, dynamic Google Sheets inspector, and Google Docs editor.
-                </p>
-              </div>
-              <ArrowUpRight size={16} className="module-arrow" />
-            </Link>
+        <Link href="/assistant" className="module-card">
+          <div className="icon-tile violet">
+            <Bot size={18} />
+          </div>
+          <div>
+            <h3>AI Assistant</h3>
+            <p>
+              Grounded RAG chatbot with no-competitor policy, ticket &amp; refund MCP tools, guardrails, Redis cache, easy/hard model routing, and evals.
+            </p>
+          </div>
+          <ArrowUpRight size={16} className="module-arrow" />
+        </Link>
 
-            <Link href="/assistant" className="module-card">
-              <div className="icon-tile violet">
-                <Bot size={18} />
-              </div>
-              <div>
-                <h3>AI Operations Coordinator</h3>
-                <p>
-                  Query live Workspace resources and clinical routing rules through Gemini tool calling with confirmation-gated proposals.
-                </p>
-              </div>
-              <ArrowUpRight size={16} className="module-arrow" />
-            </Link>
-          </>
+        {workspaceToken && (
+          <Link href="/workspace" className="module-card">
+            <div className="icon-tile">
+              <Layers size={18} />
+            </div>
+            <div>
+              <h3>Google Workspace Hub</h3>
+              <p>
+                Full-screen Gmail inbox &amp; compose, Calendar, Tasks, Meet rooms, dynamic Google Sheets inspector, and Google Docs editor.
+              </p>
+            </div>
+            <ArrowUpRight size={16} className="module-arrow" />
+          </Link>
         )}
       </div>
 
