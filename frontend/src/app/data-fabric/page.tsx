@@ -326,7 +326,7 @@ export default function DataFabricPage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">POLYGLOT PERSISTENCE &amp; SEARCH</p>
+          <p className="eyebrow">Data &amp; search</p>
           <h1>Data &amp; Search</h1>
           <p className="muted">
             Starts empty by default: PostgreSQL ACID transactions, MongoDB flexible schemas, Redis fast cache, Cassandra heavy-write streams, Elasticsearch search, and Neo4j relationships.
@@ -589,7 +589,7 @@ export default function DataFabricPage() {
           </div>
 
           <form className="ws-form-card" onSubmit={handleRedisSet}>
-            <p className="eyebrow">REDIS KEY-VALUE CACHE</p>
+            <p className="eyebrow">Redis cache</p>
             <div className="inline-form">
               <input
                 required
@@ -615,7 +615,7 @@ export default function DataFabricPage() {
           </form>
 
           <form className="ws-form-card mt-form" onSubmit={handleCassandraBatch}>
-            <p className="eyebrow">CASSANDRA HIGH-THROUGHPUT PARTITION STREAM</p>
+            <p className="eyebrow">Cassandra event stream</p>
             <div className="two-field-row">
               <input
                 placeholder="Partition key"

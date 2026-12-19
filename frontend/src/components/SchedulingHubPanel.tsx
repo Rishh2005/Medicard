@@ -987,7 +987,7 @@ export function SchedulingHubPanel() {
           />
 
           <div className="integration-toggles">
-            <p className="eyebrow">CONNECTED WORKSPACE AUTOMATIONS</p>
+            <p className="eyebrow">Connected workspace automations</p>
 
             <label className="check-row">
               <input

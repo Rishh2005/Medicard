@@ -33,7 +33,7 @@ export function ConfirmActionModal({
               <AlertTriangle size={18} />
             </span>
             <div>
-              <p className="eyebrow">CONFIRM WORKSPACE ACTION</p>
+              <p className="eyebrow">Approval required</p>
               <h3 id="confirm-modal-title">{request.title}</h3>
             </div>
           </div>

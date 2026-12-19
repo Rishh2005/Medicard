@@ -21,7 +21,7 @@ export default function WorkspacePage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">GOOGLE WORKSPACE SUITE</p>
+          <p className="eyebrow">Google Workspace</p>
           <h1>Google Workspace Hub</h1>
           <p className="muted">
             Direct access to Gmail, Calendar, Tasks, Meet spaces, Google Sheets, and Google Docs with pinned artifact bookmarks.

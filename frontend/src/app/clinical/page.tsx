@@ -269,10 +269,10 @@ export default function ClinicalPage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">FHIR · SOVEREIGN IDENTITY · ROUTING</p>
-          <h1>Clinical &amp; Identity</h1>
+          <p className="eyebrow">Clinical &amp; identity</p>
+          <h1>Records, identity &amp; routing</h1>
           <p className="muted">
-            Retrieve encrypted FHIR bundles, verify issuer-signed QR envelopes, compute clinician review queues, and manage persisted workflows.
+            Retrieve encrypted records, verify signed identity credentials, evaluate review queues, and manage coordination workflows.
           </p>
         </div>
         <Link href="/scheduling" className="secondary-button">

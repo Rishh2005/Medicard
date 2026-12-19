@@ -335,10 +335,10 @@ export default function AssistantPage() {
     <div className="workspace-page-stack">
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">8-LAYER AI PIPELINE · RAG · MCP · GUARDRAILS · EVALS</p>
-          <h1>AI Assistant Control Center</h1>
+          <p className="eyebrow">AI assistant</p>
+          <h1>Operations &amp; support assistant</h1>
           <p className="muted">
-            Production chatbot with role &amp; no-competitor policy, grounded RAG docs, approval-gated tickets &amp; refunds, RBAC/OAuth checks, injection/PII guardrails, Redis cache, easy/hard model routing, and automated evals.
+            Grounded documentation answers, approval-gated tickets and refunds, permission checks, injection and PII guardrails, caching, model routing, and automated evaluations.
           </p>
         </div>
         {!workspaceToken && (
@@ -354,35 +354,35 @@ export default function AssistantPage() {
 
       <div className="engine-summary-strip">
         <div className="engine-stat-pill">
-          <b>RAG Knowledge Base</b>
-          <span>{obs?.summary.kbDocCount ?? ragDocs.length} docs (v{obs?.summary.kbVersion ?? 1})</span>
+          <b>Knowledge base</b>
+          <span>{obs?.summary.kbDocCount ?? ragDocs.length} docs · v{obs?.summary.kbVersion ?? 1}</span>
         </div>
         <div className="engine-stat-pill">
-          <b>Easy / Hard Router</b>
+          <b>Model router</b>
           <span>
             {obs?.summary.easyModelCount ?? 0} lite · {obs?.summary.hardModelCount ?? 0} hydrogen
           </span>
         </div>
         <div className="engine-stat-pill">
-          <b>Redis Cache Hits</b>
+          <b>Answer cache</b>
           <span>
-            {obs?.summary.cacheHits ?? 0} hits ({obs?.summary.cacheHitRatePct ?? 0}%)
+            {obs?.summary.cacheHits ?? 0} hits · {obs?.summary.cacheHitRatePct ?? 0}%
           </span>
         </div>
         <div className="engine-stat-pill">
-          <b>Guardrails Active</b>
+          <b>Guardrails</b>
           <span>
-            {obs?.summary.blockedInjections ?? 0} blocked · {obs?.summary.piiRedactions ?? 0} PII masked
+            {obs?.summary.blockedInjections ?? 0} blocked · {obs?.summary.piiRedactions ?? 0} masked
           </span>
         </div>
         <div className="engine-stat-pill">
-          <b>MCP Queue</b>
+          <b>Open queue</b>
           <span>
             {obs?.summary.openTickets ?? 0} tickets · {obs?.summary.pendingRefunds ?? 0} refunds
           </span>
         </div>
         <div className="engine-stat-pill">
-          <b>Pre-Deploy Evals</b>
+          <b>Evaluation suite</b>
           <span>
             {obs?.lastEvalRun ? `${obs.lastEvalRun.passed}/${obs.lastEvalRun.total} (${obs.lastEvalRun.scorePct}%)` : "Not run yet"}
           </span>

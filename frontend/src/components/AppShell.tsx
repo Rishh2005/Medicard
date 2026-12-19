@@ -4,7 +4,6 @@ import {
   Activity,
   Bot,
   CalendarClock,
-  CircleHelp,
   ClipboardList,
   Database,
   Layers,
@@ -19,11 +18,11 @@ import { useMediCard } from "./MediCardProvider";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Activity, requiresWorkspace: false },
-  { href: "/scheduling", label: "Scheduling hub", icon: CalendarClock, requiresWorkspace: false },
-  { href: "/care-network", label: "Care network map", icon: MapPin, requiresWorkspace: false },
+  { href: "/scheduling", label: "Scheduling", icon: CalendarClock, requiresWorkspace: false },
+  { href: "/care-network", label: "Care network", icon: MapPin, requiresWorkspace: false },
   { href: "/clinical", label: "Clinical & identity", icon: ClipboardList, requiresWorkspace: false },
   { href: "/data-fabric", label: "Data & search", icon: Database, requiresWorkspace: false },
-  { href: "/workspace", label: "Workspace hub", icon: Layers, requiresWorkspace: true },
+  { href: "/workspace", label: "Workspace", icon: Layers, requiresWorkspace: true },
   { href: "/assistant", label: "AI assistant", icon: Bot, requiresWorkspace: false },
 ] as const;
 
@@ -52,6 +51,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     accountUser?.username ||
     "Clinician";
 
+  const userSubtext = firebaseUser?.email || accountUser?.username || "Memory-only session";
+
   const initials =
     userDisplay
       .split(/\s+/)
@@ -65,14 +66,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     <main className="app-shell">
       <aside className="sidebar">
         <Link className="brand" href="/">
-          <span className="brand-mark">
-            <Activity size={20} />
+          <span className="brand-mark" aria-hidden="true">
+            <Activity size={17} />
           </span>
-          <span>
-            MediCard<small>CARE NETWORK</small>
-          </span>
+          <span>MediCard</span>
         </Link>
-        <div className="workspace-label">WORKSPACE</div>
+
+        <div className="workspace-label">Workspace</div>
         <nav className="nav-links" aria-label="Main navigation">
           {NAV_ITEMS.map((item) => {
             if (item.requiresWorkspace && !workspaceToken) return null;
@@ -84,8 +84,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={`nav-link ${isActive ? "active" : ""}`}
+                aria-current={isActive ? "page" : undefined}
               >
-                <Icon size={17} />
+                <Icon size={16} />
                 <span>{item.label}</span>
                 {item.href === "/scheduling" && openWorkflowCount > 0 && (
                   <span className="nav-badge">{openWorkflowCount}</span>
@@ -97,50 +98,43 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="sidebar-bottom">
           <div className="security-status">
-            <span className="status-dot" />
-            <span>
-              <b>Secure session</b>
-              <small>{firebaseUser?.email || accountUser?.username || "Token held in memory"}</small>
-            </span>
+            <b>{userDisplay}</b>
+            <small>{userSubtext}</small>
           </div>
           <button type="button" className="nav-link logout" onClick={() => void signOut()}>
-            <LogOut size={17} />
+            <LogOut size={16} />
             <span>Sign out</span>
           </button>
-          <div className="sidebar-help">
-            <CircleHelp size={16} />
-            <span>
-              Need assistance?<small>Contact your administrator</small>
-            </span>
-          </div>
         </div>
       </aside>
 
       <section className="main-content">
         <header className="topbar">
-          <div className="breadcrumbs">
-            Workspace <span>/</span> <b>{activeNav.label}</b>
+          <div className="breadcrumbs" aria-label="Breadcrumb">
+            MediCard <span>/</span> <b>{activeNav.label}</b>
           </div>
+
           <div className="topbar-actions">
             {selectedFacility && (
-              <Link href="/scheduling" className="facility-header-pill" title="Schedule with attached facility">
-                <MapPin size={12} />
+              <Link
+                href="/scheduling"
+                className="facility-header-link"
+                title="Open Scheduling with attached facility"
+              >
+                <MapPin size={13} />
                 <span>{selectedFacility.name}</span>
               </Link>
             )}
-            <span className="environment-pill">
-              <span />
-              {workspaceToken ? "Workspace connected" : "Protected environment"}
-            </span>
-            <div className="date-chip topbar-status-chip">
-              <span className={`service-dot ${serviceStatus}`} />
+            <span className="topbar-meta-text">
+              {workspaceToken ? "Workspace connected" : "Protected session"}
+              {" · "}
               {serviceStatus === "checking"
                 ? "Checking"
                 : serviceStatus === "operational"
                 ? "Operational"
                 : "Offline"}
-            </div>
-            <div className="avatar" title={firebaseUser?.email || "MediCard Clinician"}>
+            </span>
+            <div className="avatar" title={userSubtext} aria-label={userDisplay}>
               {initials}
             </div>
           </div>
@@ -164,8 +158,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
 
           <footer className="page-footer">
-            <span>MEDICARD · SECURE CARE COORDINATION</span>
-            <span>For authorized clinical operations only</span>
+            <span>MediCard clinical coordination</span>
+            <span>Authorized operations only</span>
           </footer>
         </div>
       </section>

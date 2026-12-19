@@ -172,9 +172,9 @@ class WorkspaceErrorBoundary extends Component<
   render() {
     if (this.state.hasError) {
       return (
-        <main className="login-shell">
-          <div className="login-card">
-            <p className="eyebrow">SESSION RECOVERY</p>
+        <main className="login-shell login-shell-center">
+          <div className="login-card panel">
+            <p className="eyebrow">Session recovery</p>
             <h1>Workspace interrupted</h1>
             <p className="muted">{this.state.message}</p>
             <button
@@ -337,19 +337,49 @@ function SignedOutLanding({
 
   return (
     <main className="login-shell">
-      <div className="login-card google-landing-card">
-        <div className="brand-mark">
-          <Activity size={21} />
+      <section className="login-hero-pane" aria-label="MediCard overview">
+        <img
+          src="/images/medicard-signin-hero.jpg"
+          alt="Modern clinical coordination atrium at dusk"
+          className="login-hero-img"
+          referrerPolicy="no-referrer"
+        />
+        <div className="login-hero-scrim" aria-hidden="true" />
+        <div className="login-hero-brand">
+          <span className="brand-mark" aria-hidden="true">
+            <Activity size={17} />
+          </span>
+          <span>MediCard</span>
         </div>
-        <p className="eyebrow">MEDICARD CONNECTED WORKSPACE</p>
-        <h1>
-          Clinical coordination,
-          <br />
-          <span>your way in.</span>
-        </h1>
-        <p className="muted">
-          Choose Google Workspace SSO, an encrypted SQL account, Firebase Email, or a signed clinical credential. Initial databases start clean and empty.
-        </p>
+        <div className="login-hero-copy">
+          <h2>Clinical coordination, built for clarity.</h2>
+          <p>
+            One workspace for encrypted records, facility routing, scheduling, data search, and a guarded AI operations assistant.
+          </p>
+          <div className="login-hero-list">
+            <div>
+              <b>Multi-engine data fabric</b>
+              <span>SQL · MongoDB · Redis · Cassandra · Search · Graph</span>
+            </div>
+            <div>
+              <b>Verified access &amp; guardrails</b>
+              <span>Google SSO · SQL scrypt · Identity keys · PII masking</span>
+            </div>
+            <div>
+              <b>Human-in-the-loop actions</b>
+              <span>Tickets, refunds, and scheduling always require approval</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="login-form-pane">
+        <div className="login-card">
+          <p className="eyebrow">Welcome to MediCard</p>
+          <h1>{authMode === "signin" ? "Sign in to your workspace" : "Create your account"}</h1>
+          <p className="muted">
+            Continue with Google SSO or choose an account option below. Databases start clean and empty.
+          </p>
 
         {notice && (
           <p className="error-message" role="alert">
@@ -715,12 +745,11 @@ function SignedOutLanding({
           </>
         )}
 
-        <div className="login-foot">
-          <LockKeyhole size={14} /> Server keys auto-managed · Tokens held strictly in memory
+          <div className="login-foot">
+            <LockKeyhole size={13} /> Server keys auto-managed · Tokens held in memory only
+          </div>
         </div>
-      </div>
-      <div className="login-orbit orbit-one" />
-      <div className="login-orbit orbit-two" />
+      </section>
     </main>
   );
 }
@@ -1016,12 +1045,12 @@ export function MediCardProvider({
 
   if (isCheckingAuth) {
     return (
-      <main className="login-shell">
-        <div className="login-card">
+      <main className="login-shell login-shell-center">
+        <div className="login-card panel">
           <div className="brand-mark">
             <Activity size={21} />
           </div>
-          <p className="eyebrow">MEDICARD SECURE WORKSPACE</p>
+          <p className="eyebrow">MediCard workspace</p>
           <h1>Restoring workspace session…</h1>
         </div>
       </main>

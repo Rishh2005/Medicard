@@ -11,7 +11,7 @@ export default function RouteError({
 }) {
   return (
     <div className="panel" style={{ maxWidth: 540, margin: "40px auto" }}>
-      <p className="eyebrow">WORKSPACE RECOVERY</p>
+      <p className="eyebrow">Workspace recovery</p>
       <h2>Unable to render this view</h2>
       <p className="muted" style={{ marginBottom: 16 }}>
         {error.message || "An unexpected error occurred in this route."}

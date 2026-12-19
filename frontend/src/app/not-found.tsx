@@ -3,7 +3,7 @@ import Link from "next/link";
 export default function NotFound() {
   return (
     <div className="panel" style={{ maxWidth: 520, margin: "40px auto" }}>
-      <p className="eyebrow">PAGE NOT FOUND</p>
+      <p className="eyebrow">Page not found</p>
       <h2>This workspace route does not exist</h2>
       <p className="muted" style={{ marginBottom: 16 }}>
         Return to the MediCard command overview or open the Scheduling Hub.

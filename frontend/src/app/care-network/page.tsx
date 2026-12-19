@@ -51,7 +51,7 @@ export default function CareNetworkPage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">PUBLIC FACILITY DIRECTORY</p>
+          <p className="eyebrow">Care network</p>
           <h1>Care Network Map</h1>
           <p className="muted">
             Discover clinics, hospitals, pharmacies, and rehabilitation centers, estimate driving routes, and attach facilities to scheduling or workflows.

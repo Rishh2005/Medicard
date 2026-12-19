@@ -68,18 +68,18 @@ export default function OverviewPage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">CLINICAL COORDINATION SUITE</p>
-          <h1>Clinical command overview</h1>
+          <p className="eyebrow">Overview</p>
+          <h1>Clinical command center</h1>
           <p className="muted">
-            Navigate dedicated pages for care scheduling, facility mapping, clinical routing, Google Workspace, and AI operations.
+            Coordinate care schedules, facility mapping, clinical routing, data search, and the guarded AI assistant from one calm workspace.
           </p>
         </div>
-        <div className="date-chip">
-          <span className={`service-dot ${serviceStatus}`} />
+        <div className="status-summary-text">
+          <span className={`service-dot ${serviceStatus}`} aria-hidden="true" />
           {serviceStatus === "checking"
             ? "Checking services"
             : serviceStatus === "operational"
-            ? "Services operational"
+            ? "All services operational"
             : "Service unavailable"}
         </div>
       </div>
@@ -95,62 +95,62 @@ export default function OverviewPage() {
       <div className="overview-grid">
         <article className="metric-card">
           <div className="metric-top">
-            <div className="icon-tile green">
-              <CalendarClock size={18} />
+            <span className="metric-label">Scheduling</span>
+            <div className="icon-tile green" aria-hidden="true">
+              <CalendarClock size={17} />
             </div>
-            <span className="metric-tag">SCHEDULING</span>
           </div>
           <div className="metric-value">
-            {upcomingCount !== null ? `${upcomingCount} Events` : "Connect Google"}
+            {upcomingCount !== null ? `${upcomingCount} events` : "Not connected"}
           </div>
           <div className="metric-caption">
             {openTasksCount !== null
               ? `${openTasksCount} open follow-up task${openTasksCount === 1 ? "" : "s"}`
-              : "Calendar, Meet, Tasks & Travel Buffer"}
+              : "Calendar, Meet, Tasks, and travel estimates"}
           </div>
           <div className="metric-foot">
             <Link href="/scheduling" className="overview-card-link">
-              Open Scheduling Hub <ArrowUpRight size={13} />
+              Open scheduling <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
 
         <article className="metric-card">
           <div className="metric-top">
-            <div className="icon-tile">
-              <UsersRound size={18} />
+            <span className="metric-label">Care workflows</span>
+            <div className="icon-tile" aria-hidden="true">
+              <UsersRound size={17} />
             </div>
-            <span className="metric-tag">WORKFLOWS</span>
           </div>
           <div className="metric-value">
-            {firebaseUser ? `${openWorkflows.length} Active` : "Local Mode"}
+            {firebaseUser ? `${openWorkflows.length} active` : "Local mode"}
           </div>
           <div className="metric-caption">
             {selectedFacility
               ? `Attached: ${selectedFacility.name}`
-              : "Synced care coordination queues"}
+              : "Clinician-reviewed coordination queues"}
           </div>
           <div className="metric-foot">
             <Link href="/clinical" className="overview-card-link">
-              Open Clinical &amp; Workflows <ArrowUpRight size={13} />
+              Open clinical tools <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
 
         <article className="metric-card">
           <div className="metric-top">
-            <div className="icon-tile violet">
-              <Fingerprint size={18} />
+            <span className="metric-label">AI assistant</span>
+            <div className="icon-tile violet" aria-hidden="true">
+              <Fingerprint size={17} />
             </div>
-            <span className="metric-tag">WORKSPACE &amp; AI</span>
           </div>
           <div className="metric-value">
-            {workspaceToken ? `${workspaceLinks.length} Pinned` : "Protected"}
+            {workspaceToken ? `${workspaceLinks.length} pinned` : "Ready"}
           </div>
-          <div className="metric-caption">RAG, MCP Tools, Guardrails, Cache &amp; Gemini Router</div>
+          <div className="metric-caption">Grounded docs, approvals, cache, and model routing</div>
           <div className="metric-foot">
             <Link href="/assistant" className="overview-card-link">
-              Launch AI Assistant <ArrowUpRight size={13} />
+              Launch assistant <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
@@ -158,7 +158,7 @@ export default function OverviewPage() {
 
       <div className="section-heading">
         <div>
-          <p className="eyebrow">APPLICATION MODULES</p>
+          <p className="eyebrow">Navigation</p>
           <h2>Dedicated workspaces</h2>
         </div>
       </div>
