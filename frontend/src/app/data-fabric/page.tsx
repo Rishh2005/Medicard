@@ -76,7 +76,20 @@ interface NeoEdge {
   toId: string;
 }
 
+interface AdapterStatusView {
+  name: string;
+  mode: "live" | "mock";
+  configured: boolean;
+  reason: "none" | "env_unset" | "invalid_uri" | "driver_missing" | "unreachable";
+}
+
 interface PolyglotSnapshot {
+  adapterHealth?: {
+    mode: "live" | "mixed" | "mock";
+    connectedCount: number;
+    mockedCount: number;
+    backends: Record<string, AdapterStatusView>;
+  };
   counts: SnapshotCounts;
   postgresTransactions: SqlTx[];
   mongoDocuments: MongoDoc[];
@@ -84,6 +97,15 @@ interface PolyglotSnapshot {
   cassandraEvents: CassandraEvent[];
   neo4jNodes: NeoNode[];
   neo4jEdges: NeoEdge[];
+}
+
+function formatAdapterMode(entry?: AdapterStatusView): string {
+  if (!entry) return "Mock fallback";
+  if (entry.mode === "live") return "Connected (live)";
+  if (entry.reason === "env_unset") return "Mock fallback · unset";
+  if (entry.reason === "driver_missing") return "Mock fallback · driver missing";
+  if (entry.reason === "invalid_uri") return "Mock fallback · invalid URI";
+  return "Mock fallback · unreachable";
 }
 
 interface SearchHit {
@@ -150,7 +172,7 @@ export default function DataFabricPage() {
     if (!clinicalToken) return;
     setLoading(true);
     try {
-      const data = await apiRequest<PolyglotSnapshot>("/data-fabric", clinicalToken, undefined, "GET");
+      const data = await apiRequest<PolyglotSnapshot>("/data-fabric?refresh=1", clinicalToken, undefined, "GET");
       setSnapshot(data);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : "Failed to load data engines.");
@@ -357,26 +379,32 @@ export default function DataFabricPage() {
         <div className="engine-stat-pill">
           <b>PostgreSQL / SQL</b>
           <span>{counts?.postgresTransactions ?? 0} tx · {counts?.postgresUsers ?? 0} users</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.postgres)}</small>
         </div>
         <div className="engine-stat-pill">
           <b>MongoDB</b>
           <span>{counts?.mongoDocuments ?? 0} flexible docs</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.mongodb)}</small>
         </div>
         <div className="engine-stat-pill">
           <b>Redis Cache</b>
           <span>{counts?.redisKeys ?? 0} keys ({counts?.redisHits ?? 0} hits)</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.redis)}</small>
         </div>
         <div className="engine-stat-pill">
           <b>Cassandra</b>
           <span>{counts?.cassandraEvents ?? 0} heavy writes</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.cassandra)}</small>
         </div>
         <div className="engine-stat-pill">
           <b>Elasticsearch</b>
           <span>{counts?.elasticDocuments ?? 0} indexed docs</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.elasticsearch)}</small>
         </div>
         <div className="engine-stat-pill">
           <b>Neo4j Graph</b>
           <span>{counts?.neo4jNodes ?? 0} nodes · {counts?.neo4jEdges ?? 0} links</span>
+          <small>{formatAdapterMode(snapshot?.adapterHealth?.backends?.neo4j)}</small>
         </div>
       </div>
 

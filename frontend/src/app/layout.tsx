@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { MediCardProvider } from "@/components/MediCardProvider";
 import "./globals.css";
@@ -19,9 +19,28 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const dynamic = "force-dynamic";
 
+export const viewport: Viewport = {
+  themeColor: "#090c12",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   title: "MediCard | Clinical coordination",
-  description: "Secure clinical coordination, scheduling, and clinician-reviewed workflow routing.",
+  description:
+    "Offline-ready traveler emergency aid, clinical coordination, scheduling, and clinician-reviewed workflow routing.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "MediCard",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/pwa-192x192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

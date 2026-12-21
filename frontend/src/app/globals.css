@@ -855,6 +855,13 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.engine-stat-pill small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 /* ============================================================
    Clean Lists, Forms, Tables & Empty States
    ============================================================ */
@@ -1903,6 +1910,336 @@ select.ws-select {
 .service-dot.unavailable { background: var(--semantic-danger); }
 
 /* ============================================================
+   Topbar Language Switcher & Traveler Aid Module
+   ============================================================ */
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-lang-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 8px 0 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+.topbar-lang-wrap:hover,
+.topbar-lang-wrap:focus-within {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.topbar-lang-select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 4px 2px;
+  cursor: pointer;
+  outline: none;
+}
+
+.topbar-lang-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.traveler-controls-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1.15fr 0.85fr 0.85fr;
+  gap: 14px;
+  align-items: end;
+}
+
+.traveler-field {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.traveler-field input,
+.traveler-field select {
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.traveler-clock-block {
+  display: grid;
+  gap: 4px;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-inset);
+}
+
+.traveler-clock-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.traveler-clock-block b {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.emergency-strip {
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  margin-bottom: 0;
+}
+
+.emergency-dial-cell {
+  display: grid;
+  gap: 5px;
+  padding: 15px 16px;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  text-decoration: none;
+  min-height: 70px;
+  transition: background-color 140ms var(--ease-out);
+}
+
+a.emergency-dial-cell:hover {
+  background: var(--accent-soft);
+}
+
+.emergency-dial-cell b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.emergency-dial-cell span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+a.emergency-dial-cell span {
+  color: var(--accent);
+}
+
+.emergency-dial-cell.static-cell span {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.phrase-list {
+  margin-top: 12px;
+}
+
+.phrase-item {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+}
+
+.phrase-local-text {
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.42;
+  letter-spacing: -0.015em;
+}
+
+.phrase-phonetic {
+  color: var(--accent);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.phrase-en-sub {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.phrase-fullscreen-card {
+  width: min(100%, 620px);
+  padding: 28px;
+  gap: 16px;
+}
+
+.phrase-fullscreen-text {
+  color: var(--text-primary);
+  font-size: clamp(1.55rem, 3.6vw, 2.05rem);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  padding: 20px 18px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.phrase-phonetic-lg {
+  margin: 0;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* ============================================================
+   Offline Mode, Sync Banner & PWA Install UI
+   ============================================================ */
+
+.pwa-install-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.pwa-install-btn:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.pwa-install-btn.compact {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.ios-install-steps {
+  margin: 0;
+  padding: 12px 14px 12px 30px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  display: grid;
+  gap: 4px;
+}
+
+.ios-install-steps strong {
+  color: var(--text-primary);
+}
+
+.offline-banner {
+  position: fixed;
+  bottom: 16px;
+  left: 16px;
+  z-index: 55;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  max-width: calc(100vw - 32px);
+  padding: 9px 13px;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 8px;
+  background: #17140d;
+  color: #fde68a;
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.offline-banner.online {
+  border-color: rgba(52, 211, 153, 0.38);
+  background: #0d1714;
+  color: #6ee7b7;
+}
+
+.offline-banner-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+  color: #fef3c7;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.offline-banner-link:hover {
+  background: rgba(251, 191, 36, 0.18);
+}
+
+.offline-fallback-card {
+  width: min(100%, 620px);
+  display: grid;
+  gap: 16px;
+}
+
+.offline-guest-shell {
+  min-height: 100vh;
+  background: var(--bg-canvas);
+}
+
+.offline-guest-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 58px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border-hairline);
+  background: rgba(9, 12, 18, 0.92);
+  backdrop-filter: blur(8px);
+}
+
+.offline-guest-bar .brand {
+  padding: 0;
+}
+
+.signed-out-offline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ============================================================
    Responsive Breakpoints & Reduced Motion
    ============================================================ */
 
@@ -1912,6 +2249,7 @@ select.ws-select {
   .content-wrap { padding: 28px 24px; }
   .topbar { padding: 0 24px; }
   .login-shell { grid-template-columns: 0.9fr 1.1fr; }
+  .traveler-controls-grid { grid-template-columns: 1fr 1fr; }
 }
 
 @media (max-width: 900px) {
@@ -1936,12 +2274,18 @@ select.ws-select {
   .nav-badge,
   .security-status { display: none; }
   .brand { justify-content: center; padding: 0 0 18px; }
-  .nav-link { justify-content: center; padding: 0; }
+  .nav-link { justify-content: center; padding: 0; min-height: 40px; }
   .main-content { width: calc(100% - 62px); margin-left: 0; }
-  .topbar { height: 54px; padding: 0 14px; }
+  .topbar { height: 54px; padding: 0 12px; gap: 8px; }
   .topbar-meta-text,
   .facility-header-link { display: none; }
-  .content-wrap { padding: 22px 14px; }
+  .topbar-lang-wrap { padding: 0 6px; min-height: 36px; }
+  .topbar-lang-select { max-width: 82px; }
+  .content-wrap { padding: 20px 14px; }
+  .traveler-controls-grid { grid-template-columns: 1fr; }
+  .emergency-dial-cell { min-height: 64px; }
+  .phrase-item .secondary-button,
+  .phrase-item .text-button { min-height: 40px; }
   .welcome-row { flex-direction: column; align-items: flex-start; gap: 12px; }
   .proposal-card { flex-direction: column; align-items: flex-start; }
   .page-footer { flex-direction: column; align-items: flex-start; gap: 6px; }

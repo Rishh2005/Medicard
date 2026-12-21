@@ -181,6 +181,20 @@ const BUILTIN_RAG_DOCS: RagDocument[] = [
     content:
       "When Google Workspace OAuth is connected, MediCard integrates Calendar scheduling, Google Meet room creation, Tasks follow-ups, Gmail messaging, Docs briefs, Sheets logs, and Google Maps facility lookups. Read operations run live via OAuth bearer authorization. Every outbound email, calendar event, task creation, doc edit, sheet row append, or Meet creation requires explicit human approval in the confirmation dialog before execution.",
   },
+  {
+    id: "doc:traveler-guide",
+    title: "International Traveler Medical & Emergency Guide",
+    category: "policy",
+    tags: [
+      "traveler", "foreign", "international", "emergency", "ambulance", "japan", "europe",
+      "thailand", "india", "usa", "uk", "insurance", "claim", "receipt", "currency",
+      "timezone", "translate", "phrasebook", "offline", "passport", "embassy",
+    ],
+    builtIn: true,
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    content:
+      "Foreign travelers using MediCard can open the Traveler Aid page for country emergency numbers (e.g., US/Canada/Mexico 911, EU/Germany/Spain/India 112, Japan/South Korea 119 ambulance & 110/112 police, UK 999, France 15 SAMU, Thailand 1669, Singapore 995, Australia 000, UAE 998), a Show-to-Doctor medical phrasebook in 6 languages, dual local-vs-home timezone clock, and an offline-capable medical & insurance card stored locally on the device. Always carry your passport and request an itemized English receipt (superbill) with diagnosis/ICD codes from local clinics for travel insurance reimbursement. Multi-currency refunds are supported in USD, EUR, GBP, JPY, SGD, THB, INR, AUD, CAD, KRW, and AED. Select your preferred language in the header or Traveler Aid page to receive AI assistant replies in your language.",
+  },
 ];
 
 // ============================================================
@@ -705,12 +719,15 @@ export function buildAiCacheKey(input: {
   maskedMessage: string;
   scopeKey: string;
   hasWorkspace: boolean;
+  lang?: string;
 }): string {
   const state = getAiState();
   const normalized = input.maskedMessage.trim().toLowerCase().replace(/\s+/g, " ");
   const digest = crypto
     .createHash("sha256")
-    .update(`v2|kb:${state.kbVersion}|ws:${input.hasWorkspace ? 1 : 0}|sc:${input.scopeKey}|${normalized}`)
+    .update(
+      `v3|kb:${state.kbVersion}|lang:${input.lang || "en"}|ws:${input.hasWorkspace ? 1 : 0}|sc:${input.scopeKey}|${normalized}`
+    )
     .digest("hex")
     .slice(0, 24);
   return `ai-cache:${digest}`;

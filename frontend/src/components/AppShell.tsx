@@ -6,25 +6,20 @@ import {
   CalendarClock,
   ClipboardList,
   Database,
+  Globe,
   Layers,
   LogOut,
   MapPin,
+  ShieldAlert,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode } from "react";
+import { SUPPORTED_LANGUAGES, TravelerLang, UI_LABELS } from "@/lib/travelerData";
 import { useMediCard } from "./MediCardProvider";
-
-const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: Activity, requiresWorkspace: false },
-  { href: "/scheduling", label: "Scheduling", icon: CalendarClock, requiresWorkspace: false },
-  { href: "/care-network", label: "Care network", icon: MapPin, requiresWorkspace: false },
-  { href: "/clinical", label: "Clinical & identity", icon: ClipboardList, requiresWorkspace: false },
-  { href: "/data-fabric", label: "Data & search", icon: Database, requiresWorkspace: false },
-  { href: "/workspace", label: "Workspace", icon: Layers, requiresWorkspace: true },
-  { href: "/assistant", label: "AI assistant", icon: Bot, requiresWorkspace: false },
-] as const;
+import { OfflineBanner } from "./OfflineBanner";
+import { PWAInstallButton } from "./PWAInstallButton";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
@@ -33,16 +28,34 @@ export function AppShell({ children }: { children: ReactNode }) {
     accountUser,
     workspaceToken,
     serviceStatus,
+    isOnline,
+    pendingSyncCount,
+    syncMessage,
     globalError,
     setGlobalError,
     selectedFacility,
     workflows,
+    preferredLanguage,
+    setPreferredLanguage,
     signOut,
   } = useMediCard();
 
+  const labels = UI_LABELS[preferredLanguage] ?? UI_LABELS.en;
+
+  const navItems = [
+    { href: "/", label: labels.overview, icon: Activity, requiresWorkspace: false },
+    { href: "/travel-kit", label: labels.travelAid, icon: ShieldAlert, requiresWorkspace: false },
+    { href: "/scheduling", label: labels.scheduling, icon: CalendarClock, requiresWorkspace: false },
+    { href: "/care-network", label: labels.careNetwork, icon: MapPin, requiresWorkspace: false },
+    { href: "/clinical", label: labels.clinical, icon: ClipboardList, requiresWorkspace: false },
+    { href: "/data-fabric", label: labels.dataSearch, icon: Database, requiresWorkspace: false },
+    { href: "/workspace", label: labels.workspace, icon: Layers, requiresWorkspace: true },
+    { href: "/assistant", label: labels.aiAssistant, icon: Bot, requiresWorkspace: false },
+  ] as const;
+
   const activeNav =
-    NAV_ITEMS.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href))) ??
-    NAV_ITEMS[0];
+    navItems.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href))) ??
+    navItems[0];
 
   const userDisplay =
     firebaseUser?.displayName ||
@@ -74,7 +87,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <div className="workspace-label">Workspace</div>
         <nav className="nav-links" aria-label="Main navigation">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             if (item.requiresWorkspace && !workspaceToken) return null;
             const Icon = item.icon;
             const isActive =
@@ -103,7 +116,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
           <button type="button" className="nav-link logout" onClick={() => void signOut()}>
             <LogOut size={16} />
-            <span>Sign out</span>
+            <span>{labels.signOut}</span>
           </button>
         </div>
       </aside>
@@ -125,10 +138,26 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span>{selectedFacility.name}</span>
               </Link>
             )}
+            <label className="topbar-lang-wrap" title="Interface and AI reply language">
+              <Globe size={13} aria-hidden="true" />
+              <select
+                className="topbar-lang-select"
+                aria-label="Language"
+                value={preferredLanguage}
+                onChange={(e) => setPreferredLanguage(e.target.value as TravelerLang)}
+              >
+                {SUPPORTED_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PWAInstallButton compact />
             <span className="topbar-meta-text">
-              {workspaceToken ? "Workspace connected" : "Protected session"}
-              {" · "}
-              {serviceStatus === "checking"
+              {!isOnline
+                ? "Offline"
+                : serviceStatus === "checking"
                 ? "Checking"
                 : serviceStatus === "operational"
                 ? "Operational"
@@ -158,11 +187,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
 
           <footer className="page-footer">
-            <span>MediCard clinical coordination</span>
+            <span>MediCard clinical &amp; traveler coordination</span>
             <span>Authorized operations only</span>
           </footer>
         </div>
       </section>
+      <OfflineBanner
+        pendingSyncCount={pendingSyncCount}
+        syncMessage={syncMessage}
+        showTravelerLink={pathname !== "/travel-kit"}
+      />
     </main>
   );
 }

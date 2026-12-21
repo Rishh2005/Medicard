@@ -509,12 +509,33 @@ export async function POST(request: NextRequest) {
   // Layer 7: Easy / Hard Model Router
   const routeDecision = routePromptToModel(safeMessage, Boolean(authCtx.workspaceToken));
 
+  const ctxObj =
+    inputObj.context && typeof inputObj.context === "object" && !Array.isArray(inputObj.context)
+      ? (inputObj.context as Record<string, unknown>)
+      : {};
+  const langNames: Record<string, string> = {
+    en: "English",
+    es: "Spanish",
+    fr: "French",
+    de: "German",
+    ja: "Japanese",
+    hi: "Hindi",
+  };
+  const preferredLangCode =
+    typeof ctxObj.preferredLanguage === "string" && langNames[ctxObj.preferredLanguage]
+      ? ctxObj.preferredLanguage
+      : "en";
+  const preferredLangName = langNames[preferredLangCode];
+  const destinationCountry =
+    typeof ctxObj.destinationCountry === "string" ? ctxObj.destinationCountry.slice(0, 64) : "";
+
   // Layer 6: Redis Answer Cache (for standalone non-bypassed turns)
   const scopeKey = authCtx.scopes.slice().sort().join(",");
   const cacheKey = buildAiCacheKey({
     maskedMessage: safeMessage,
     scopeKey,
     hasWorkspace: Boolean(authCtx.workspaceToken),
+    lang: preferredLangCode,
   });
 
   if (!bypassCache) {
@@ -576,8 +597,8 @@ export async function POST(request: NextRequest) {
       : `\n\nRETRIEVED DOCUMENTATION: None matched this query. Do not invent MediCard policies or undocumented facts.`;
 
   const contextHint =
-    inputObj.context && typeof inputObj.context === "object" && !Array.isArray(inputObj.context)
-      ? `\n\nActive session context (non-PHI): ${JSON.stringify(inputObj.context).slice(0, 900)}`
+    Object.keys(ctxObj).length > 0
+      ? `\n\nActive session context (non-PHI): ${JSON.stringify(ctxObj).slice(0, 900)}`
       : "";
 
   const availableTools = authCtx.workspaceToken
@@ -597,7 +618,16 @@ export async function POST(request: NextRequest) {
   const pendingActions: ProposedAssistantAction[] = [];
   let workspaceAuthExpired = false;
 
-  const userPrompt = `${safeMessage}${ragBlock}${contextHint}`;
+  const languageDirective =
+    preferredLangCode !== "en"
+      ? `\n\nLANGUAGE REQUIREMENT: Respond clearly in ${preferredLangName}. Keep doc citation IDs (like [doc:traveler-guide]) and emergency phone digits unchanged.${
+          destinationCountry ? ` The traveler is currently referencing destination country code: ${destinationCountry}.` : ""
+        }`
+      : destinationCountry
+      ? `\n\nTRAVELER CONTEXT: The traveler is currently referencing destination country code: ${destinationCountry}.`
+      : "";
+
+  const userPrompt = `${safeMessage}${ragBlock}${contextHint}${languageDirective}`;
 
   try {
     let interaction = await ai.interactions.create({

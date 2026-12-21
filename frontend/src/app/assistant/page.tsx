@@ -19,6 +19,7 @@ import {
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AiCoordinatorPanel } from "@/components/AiCoordinatorPanel";
 import { useMediCard } from "@/components/MediCardProvider";
+import { CURRENCY_OPTIONS } from "@/lib/travelerData";
 
 type AssistantTab = "chat" | "actions" | "rag" | "observability";
 
@@ -139,6 +140,7 @@ export default function AssistantPage() {
 
   const [refundRef, setRefundRef] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
+  const [refundCurrency, setRefundCurrency] = useState("USD");
   const [refundReason, setRefundReason] = useState("");
 
   const [docTitle, setDocTitle] = useState("");
@@ -217,7 +219,7 @@ export default function AssistantPage() {
         action: "create_refund",
         referenceId: refundRef,
         amount: Number(refundAmount),
-        currency: "USD",
+        currency: refundCurrency,
         reason: refundReason,
       },
       "refund"
@@ -558,15 +560,30 @@ export default function AssistantPage() {
                   onChange={(e) => setRefundRef(e.target.value)}
                   required
                 />
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  placeholder="Amount (USD)"
-                  value={refundAmount}
-                  onChange={(e) => setRefundAmount(e.target.value)}
-                  required
-                />
+                <div className="inline-form">
+                  <select
+                    className="ws-select"
+                    style={{ width: 92 }}
+                    aria-label="Refund currency"
+                    value={refundCurrency}
+                    onChange={(e) => setRefundCurrency(e.target.value)}
+                  >
+                    {CURRENCY_OPTIONS.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Amount"
+                    value={refundAmount}
+                    onChange={(e) => setRefundAmount(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
               <textarea
                 className="ws-textarea"

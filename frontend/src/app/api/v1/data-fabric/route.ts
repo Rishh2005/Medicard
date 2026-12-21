@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyBearerScope } from "@/lib/server/auth";
+import { getDatabaseHealth } from "@/lib/server/db";
 import {
   cassandraWriteBatch,
   cassandraWriteEvent,
@@ -22,10 +23,17 @@ export async function GET(request: NextRequest) {
   const { error } = verifyBearerScope(request, "records:read");
   if (error) return error;
 
-  return NextResponse.json(getPolyglotSnapshot(), {
-    status: 200,
-    headers: { "Cache-Control": "no-store" },
-  });
+  const force = request.nextUrl.searchParams.get("refresh") === "1";
+  const adapterHealth = await getDatabaseHealth(force);
+  const snapshot = getPolyglotSnapshot();
+
+  return NextResponse.json(
+    { ...snapshot, adapterHealth },
+    {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    }
+  );
 }
 
 export async function POST(request: NextRequest) {
@@ -185,6 +193,14 @@ export async function POST(request: NextRequest) {
         const depth = Math.min(4, Math.max(1, Number(input.maxDepth) || 2));
         const traversal = neo4jTraverse(startNodeId, depth);
         return NextResponse.json({ traversal }, { status: 200 });
+      }
+
+      case "check_health": {
+        const adapterHealth = await getDatabaseHealth(true);
+        return NextResponse.json(
+          { adapterHealth, snapshot: { ...getPolyglotSnapshot(), adapterHealth } },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "reset_empty": {

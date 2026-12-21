@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { ensureDbInitialized, getDatabaseStatusSync } from "./db";
 import { resetLegacyStore } from "./store";
 
 export interface SqlUserRow {
@@ -137,6 +138,7 @@ function createEmptyPolyglotState(): PolyglotEngineState {
 }
 
 export function getPolyglot(): PolyglotEngineState {
+  ensureDbInitialized();
   if (!globalForPolyglot.__medicardPolyglot) {
     globalForPolyglot.__medicardPolyglot = createEmptyPolyglotState();
   }
@@ -604,7 +606,9 @@ export function neo4jTraverse(startNodeId: string, maxDepth = 2) {
 export function getPolyglotSnapshot() {
   const state = getPolyglot();
   const cassandraList = Array.from(state.cassandra.partitions.values()).flat();
+  const adapterHealth = getDatabaseStatusSync();
   return {
+    adapterHealth,
     counts: {
       postgresUsers: state.postgres.users.size,
       postgresTransactions: state.postgres.transactions.length,

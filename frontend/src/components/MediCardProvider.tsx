@@ -8,8 +8,11 @@ import {
   Fingerprint,
   LockKeyhole,
   Mail,
+  ShieldAlert,
   UserPlus,
 } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   Component,
   createContext,
@@ -51,7 +54,21 @@ import {
 import { AppShell } from "./AppShell";
 import { SelectedFacility } from "./CareNetworkMapPanel";
 import { ConfirmActionModal, ConfirmActionRequest } from "./ConfirmActionModal";
+import { OfflineBanner } from "./OfflineBanner";
+import { PWAInstallButton } from "./PWAInstallButton";
 import { QuotaBanner } from "./QuotaBanner";
+import { ServiceWorkerRegister } from "./ServiceWorkerRegister";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import {
+  clearOfflineWorkspaceCache,
+  enqueueOfflineAction,
+  getOfflineQueue,
+  loadOfflineLinks,
+  loadOfflineWorkflows,
+  saveOfflineSnapshot,
+  setOfflineQueue,
+} from "@/lib/offlineCache";
+import type { TravelerLang } from "@/lib/travelerData";
 
 export interface AssistantProposedAction {
   actionType:
@@ -104,6 +121,9 @@ interface MediCardContextValue {
   workspaceToken: string | null;
   clinicalToken: string;
   serviceStatus: "checking" | "operational" | "unavailable";
+  isOnline: boolean;
+  pendingSyncCount: number;
+  syncMessage: string;
   globalError: string;
   setGlobalError: (msg: string) => void;
   workflows: CareWorkflowRecord[];
@@ -116,6 +136,10 @@ interface MediCardContextValue {
   setAiTurns: React.Dispatch<React.SetStateAction<AssistantTurnRecord[]>>;
   aiInteractionId: string | null;
   setAiInteractionId: (id: string | null) => void;
+  preferredLanguage: TravelerLang;
+  setPreferredLanguage: (lang: TravelerLang) => void;
+  destinationCountry: string;
+  setDestinationCountry: (code: string) => void;
   refreshFirestoreData: () => Promise<void>;
   saveWorkflow: (input: {
     title: string;
@@ -745,6 +769,13 @@ function SignedOutLanding({
           </>
         )}
 
+          <div className="signed-out-offline-row">
+            <Link href="/travel-kit" className="secondary-button">
+              <ShieldAlert size={14} /> Open Traveler aid offline
+            </Link>
+            <PWAInstallButton />
+          </div>
+
           <div className="login-foot">
             <LockKeyhole size={13} /> Server keys auto-managed · Tokens held in memory only
           </div>
@@ -765,6 +796,8 @@ export function MediCardProvider({
   mapsApiKey: string;
   children: ReactNode;
 }) {
+  const pathname = usePathname() || "/";
+  const isOnline = useOnlineStatus();
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -775,6 +808,8 @@ export function MediCardProvider({
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [serviceStatus, setServiceStatus] = useState<"checking" | "operational" | "unavailable">("checking");
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [syncMessage, setSyncMessage] = useState<string>("");
   const [globalError, setGlobalError] = useState("");
   const [workflows, setWorkflows] = useState<CareWorkflowRecord[]>([]);
   const [workspaceLinks, setWorkspaceLinks] = useState<WorkspaceLinkRecord[]>([]);
@@ -784,21 +819,122 @@ export function MediCardProvider({
   const [aiInteractionId, setAiInteractionId] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [preferredLanguage, setPreferredLanguageState] = useState<TravelerLang>("en");
+  const [destinationCountry, setDestinationCountryState] = useState<string>("JP");
+
+  useEffect(() => {
+    setPendingSyncCount(getOfflineQueue().length);
+  }, []);
+
+  useEffect(() => {
+    try {
+      const savedLang = window.localStorage.getItem("medicard:lang");
+      if (savedLang && ["en", "es", "fr", "de", "ja", "hi"].includes(savedLang)) {
+        setPreferredLanguageState(savedLang as TravelerLang);
+      }
+      const savedDest = window.localStorage.getItem("medicard:dest");
+      if (savedDest && savedDest.length === 2) {
+        setDestinationCountryState(savedDest);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const setPreferredLanguage = useCallback((lang: TravelerLang) => {
+    setPreferredLanguageState(lang);
+    try {
+      window.localStorage.setItem("medicard:lang", lang);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const setDestinationCountry = useCallback((code: string) => {
+    setDestinationCountryState(code);
+    try {
+      window.localStorage.setItem("medicard:dest", code);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
 
   const clinicalTokenRef = useRef(clinicalToken);
   clinicalTokenRef.current = clinicalToken;
 
   const loadFirestoreData = useCallback(async (uid: string) => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setWorkflows(loadOfflineWorkflows(uid));
+      setWorkspaceLinks(loadOfflineLinks(uid));
+      return;
+    }
     try {
       const [wfList, linkList] = await Promise.all([listCareWorkflows(uid), listWorkspaceLinks(uid)]);
       setWorkflows(wfList);
       setWorkspaceLinks(linkList);
+      saveOfflineSnapshot(uid, wfList, linkList);
     } catch (reason) {
-      setGlobalError(reason instanceof Error ? reason.message : "Failed to load saved workflows.");
+      const cachedWf = loadOfflineWorkflows(uid);
+      const cachedLinks = loadOfflineLinks(uid);
+      if (cachedWf.length > 0 || cachedLinks.length > 0) {
+        setWorkflows(cachedWf);
+        setWorkspaceLinks(cachedLinks);
+      } else {
+        setGlobalError(reason instanceof Error ? reason.message : "Failed to load saved workflows.");
+      }
     }
   }, []);
 
+  const flushOfflineQueue = useCallback(
+    async (uid: string) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const queue = getOfflineQueue();
+      if (queue.length === 0) return;
+
+      const remaining = [];
+      let syncedCount = 0;
+
+      for (const item of queue) {
+        if (item.ownerId !== uid) {
+          remaining.push(item);
+          continue;
+        }
+        try {
+          if (item.type === "create_workflow") {
+            await createCareWorkflow({ ownerId: uid, ...item.payload });
+          } else if (item.type === "update_workflow_status") {
+            await updateCareWorkflowStatus(item.workflowId, item.nextStatus);
+          } else if (item.type === "delete_workflow") {
+            await removeCareWorkflow(item.workflowId);
+          }
+          syncedCount += 1;
+        } catch {
+          remaining.push(item);
+        }
+      }
+
+      setOfflineQueue(remaining);
+      setPendingSyncCount(remaining.length);
+      if (syncedCount > 0) {
+        setSyncMessage(`Synced ${syncedCount} offline change${syncedCount === 1 ? "" : "s"}`);
+        window.setTimeout(() => setSyncMessage(""), 4000);
+        await loadFirestoreData(uid);
+      }
+    },
+    [loadFirestoreData]
+  );
+
   useEffect(() => {
+    if (isOnline && firebaseUser?.emailVerified) {
+      void flushOfflineQueue(firebaseUser.uid);
+    }
+  }, [isOnline, firebaseUser, flushOfflineQueue]);
+
+  useEffect(() => {
+    if (!isOnline) {
+      setServiceStatus("unavailable");
+      return;
+    }
     let active = true;
     const updateStatus = async () => {
       const healthy = await healthCheck();
@@ -810,7 +946,7 @@ export function MediCardProvider({
       active = false;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [isOnline]);
 
   useEffect(() => {
     const unsubscribe = initAuth(
@@ -956,6 +1092,29 @@ export function MediCardProvider({
       notes?: string;
     }): Promise<string | null> => {
       if (!firebaseUser) return null;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const tempId = `offline-${Date.now()}`;
+        const localRecord = {
+          id: tempId,
+          ownerId: firebaseUser.uid,
+          status: "open" as const,
+          ...input,
+        } as CareWorkflowRecord;
+        setWorkflows((prev) => {
+          const next = [localRecord, ...prev];
+          saveOfflineSnapshot(firebaseUser.uid, next, workspaceLinks);
+          return next;
+        });
+        const queue = enqueueOfflineAction({
+          id: tempId,
+          type: "create_workflow",
+          ownerId: firebaseUser.uid,
+          createdAt: Date.now(),
+          payload: input,
+        });
+        setPendingSyncCount(queue.length);
+        return tempId;
+      }
       const id = await createCareWorkflow({
         ownerId: firebaseUser.uid,
         ...input,
@@ -963,26 +1122,62 @@ export function MediCardProvider({
       await loadFirestoreData(firebaseUser.uid);
       return id;
     },
-    [firebaseUser, loadFirestoreData]
+    [firebaseUser, loadFirestoreData, workspaceLinks]
   );
 
   const advanceWorkflow = useCallback(
     async (wf: CareWorkflowRecord) => {
       if (!firebaseUser || wf.status === "completed") return;
-      const nextStatus = wf.status === "open" ? "in_progress" : "completed";
+      const nextStatus: "in_progress" | "completed" =
+        wf.status === "open" ? "in_progress" : "completed";
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setWorkflows((prev) => {
+          const next = prev.map((item) =>
+            item.id === wf.id ? { ...item, status: nextStatus } : item
+          );
+          saveOfflineSnapshot(firebaseUser.uid, next, workspaceLinks);
+          return next;
+        });
+        const queue = enqueueOfflineAction({
+          id: `offline-upd-${Date.now()}`,
+          type: "update_workflow_status",
+          ownerId: firebaseUser.uid,
+          createdAt: Date.now(),
+          workflowId: wf.id,
+          nextStatus,
+        });
+        setPendingSyncCount(queue.length);
+        return;
+      }
       await updateCareWorkflowStatus(wf.id, nextStatus);
       await loadFirestoreData(firebaseUser.uid);
     },
-    [firebaseUser, loadFirestoreData]
+    [firebaseUser, loadFirestoreData, workspaceLinks]
   );
 
   const deleteWorkflow = useCallback(
     async (workflowId: string) => {
       if (!firebaseUser) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setWorkflows((prev) => {
+          const next = prev.filter((item) => item.id !== workflowId);
+          saveOfflineSnapshot(firebaseUser.uid, next, workspaceLinks);
+          return next;
+        });
+        const queue = enqueueOfflineAction({
+          id: `offline-del-${Date.now()}`,
+          type: "delete_workflow",
+          ownerId: firebaseUser.uid,
+          createdAt: Date.now(),
+          workflowId,
+        });
+        setPendingSyncCount(queue.length);
+        return;
+      }
       await removeCareWorkflow(workflowId);
       await loadFirestoreData(firebaseUser.uid);
     },
-    [firebaseUser, loadFirestoreData]
+    [firebaseUser, loadFirestoreData, workspaceLinks]
   );
 
   const pinLink = useCallback(
@@ -1029,6 +1224,9 @@ export function MediCardProvider({
 
   const signOut = useCallback(async () => {
     await logout();
+    clearOfflineWorkspaceCache();
+    setPendingSyncCount(0);
+    setSyncMessage("");
     setFirebaseUser(null);
     setAccountUser(null);
     setWorkspaceToken(null);
@@ -1043,23 +1241,103 @@ export function MediCardProvider({
     setGlobalError("");
   }, []);
 
-  if (isCheckingAuth) {
+  const isPublicOfflineRoute = pathname === "/offline" || pathname === "/travel-kit";
+
+  const contextValue: MediCardContextValue = {
+    mapsApiKey,
+    firebaseUser,
+    accountUser,
+    workspaceToken,
+    clinicalToken,
+    serviceStatus,
+    isOnline,
+    pendingSyncCount,
+    syncMessage,
+    globalError,
+    setGlobalError,
+    workflows,
+    workspaceLinks,
+    selectedFacility,
+    setSelectedFacility,
+    activeRoute,
+    setActiveRoute,
+    aiTurns,
+    setAiTurns,
+    aiInteractionId,
+    setAiInteractionId,
+    preferredLanguage,
+    setPreferredLanguage,
+    destinationCountry,
+    setDestinationCountry,
+    refreshFirestoreData,
+    saveWorkflow,
+    advanceWorkflow,
+    deleteWorkflow,
+    pinLink,
+    deleteLink,
+    requestConfirm: setConfirmRequest,
+    workspaceFetch,
+    handleWorkspaceAuthExpired,
+    reconnectGoogle: handleGoogleLogin,
+    signOut,
+  };
+
+  if (isCheckingAuth && !isPublicOfflineRoute) {
     return (
-      <main className="login-shell login-shell-center">
-        <div className="login-card panel">
-          <div className="brand-mark">
-            <Activity size={21} />
+      <>
+        <ServiceWorkerRegister />
+        <main className="login-shell login-shell-center">
+          <div className="login-card panel">
+            <div className="brand-mark">
+              <Activity size={21} />
+            </div>
+            <p className="eyebrow">MediCard workspace</p>
+            <h1>Restoring workspace session…</h1>
           </div>
-          <p className="eyebrow">MediCard workspace</p>
-          <h1>Restoring workspace session…</h1>
-        </div>
-      </main>
+        </main>
+        <OfflineBanner pendingSyncCount={pendingSyncCount} syncMessage={syncMessage} />
+      </>
+    );
+  }
+
+  if (needsAuth && isPublicOfflineRoute) {
+    return (
+      <MediCardContext.Provider value={contextValue}>
+        <ServiceWorkerRegister />
+        {pathname === "/offline" ? (
+          children
+        ) : (
+          <main className="offline-guest-shell">
+            <header className="offline-guest-bar">
+              <Link href="/" className="brand">
+                <span className="brand-mark" aria-hidden="true">
+                  <Activity size={17} />
+                </span>
+                <span>MediCard</span>
+              </Link>
+              <div className="topbar-actions">
+                <PWAInstallButton compact />
+                <Link href="/" className="secondary-button">
+                  Sign in
+                </Link>
+              </div>
+            </header>
+            <div className="content-wrap">{children}</div>
+          </main>
+        )}
+        <OfflineBanner
+          pendingSyncCount={pendingSyncCount}
+          syncMessage={syncMessage}
+          showTravelerLink={false}
+        />
+      </MediCardContext.Provider>
     );
   }
 
   if (needsAuth) {
     return (
       <>
+        <ServiceWorkerRegister />
         <QuotaBanner />
         <SignedOutLanding
           onGoogleSignIn={handleGoogleLogin}
@@ -1068,44 +1346,14 @@ export function MediCardProvider({
           isSigningIn={isSigningIn}
           notice={authNotice}
         />
+        <OfflineBanner pendingSyncCount={pendingSyncCount} syncMessage={syncMessage} />
       </>
     );
   }
 
   return (
-    <MediCardContext.Provider
-      value={{
-        mapsApiKey,
-        firebaseUser,
-        accountUser,
-        workspaceToken,
-        clinicalToken,
-        serviceStatus,
-        globalError,
-        setGlobalError,
-        workflows,
-        workspaceLinks,
-        selectedFacility,
-        setSelectedFacility,
-        activeRoute,
-        setActiveRoute,
-        aiTurns,
-        setAiTurns,
-        aiInteractionId,
-        setAiInteractionId,
-        refreshFirestoreData,
-        saveWorkflow,
-        advanceWorkflow,
-        deleteWorkflow,
-        pinLink,
-        deleteLink,
-        requestConfirm: setConfirmRequest,
-        workspaceFetch,
-        handleWorkspaceAuthExpired,
-        reconnectGoogle: handleGoogleLogin,
-        signOut,
-      }}
-    >
+    <MediCardContext.Provider value={contextValue}>
+      <ServiceWorkerRegister />
       <WorkspaceErrorBoundary>
         <QuotaBanner />
         <AppShell>{children}</AppShell>

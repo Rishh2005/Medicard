@@ -14,6 +14,7 @@ import {
   Layers,
   MapPin,
   Pin,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   UsersRound,
@@ -164,6 +165,19 @@ export default function OverviewPage() {
       </div>
 
       <div className="module-nav-grid">
+        <Link href="/travel-kit" className="module-card">
+          <div className="icon-tile">
+            <ShieldAlert size={18} />
+          </div>
+          <div>
+            <h3>Traveler aid</h3>
+            <p>
+              Emergency numbers, dual timezone clock, 6-language show-to-doctor phrasebook, and offline medical card.
+            </p>
+          </div>
+          <ArrowUpRight size={16} className="module-arrow" />
+        </Link>
+
         <Link href="/scheduling" className="module-card">
           <div className="icon-tile green">
             <CalendarClock size={18} />
