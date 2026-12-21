@@ -127,7 +127,7 @@ export async function POST(request: NextRequest) {
         title: createRes.data.title || title,
         webViewLink: `https://docs.google.com/document/d/${docId}/edit`,
       },
-      { status: 201 }
+      { status: 201, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -162,5 +162,8 @@ export async function POST(request: NextRequest) {
     return workspaceErrorResponse(updateRes.status, updateRes.message);
   }
 
-  return NextResponse.json({ updated: true, documentId }, { status: 200 });
+  return NextResponse.json(
+    { updated: true, documentId },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }

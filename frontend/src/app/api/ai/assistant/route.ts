@@ -364,14 +364,27 @@ async function resolveAuthContext(request: NextRequest): Promise<{
     const claims = verifyTokenClaims(bearer);
     if (claims) {
       const scopes = [...claims.scopes];
-      if (workspaceHeader) {
-        scopes.push("workspace:read", "workspace:write");
+      let verifiedWorkspaceToken: string | null = null;
+      if (workspaceHeader && workspaceHeader.startsWith("ya29.")) {
+        try {
+          const wsRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+            headers: { Authorization: `Bearer ${workspaceHeader}` },
+            cache: "no-store",
+            signal: AbortSignal.timeout(5000),
+          });
+          if (wsRes.ok) {
+            scopes.push("workspace:read", "workspace:write");
+            verifiedWorkspaceToken = workspaceHeader;
+          }
+        } catch {
+          // Do not grant workspace scopes if upstream token verification fails
+        }
       }
       return {
         authenticated: true,
         actor: claims.user,
         scopes: Array.from(new Set(scopes)),
-        workspaceToken: workspaceHeader,
+        workspaceToken: verifiedWorkspaceToken,
       };
     }
 
@@ -381,6 +394,7 @@ async function resolveAuthContext(request: NextRequest): Promise<{
         const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
           headers: { Authorization: `Bearer ${bearer}` },
           cache: "no-store",
+          signal: AbortSignal.timeout(5000),
         });
         if (res.ok) {
           const profile = (await res.json()) as { email?: string; sub?: string };
@@ -734,7 +748,7 @@ export async function POST(request: NextRequest) {
                 rawAction === "approve_refund" ||
                 rawAction === "reject_refund"
               ) {
-                const required = rawAction === "create_refund" ? "records:write" : "records:read";
+                const required = "records:write";
                 if (checkScope(required)) {
                   const amount = Number(args.amount ?? 0);
                   const needsElevated = rawAction !== "create_refund" || amount >= 100;
@@ -1068,7 +1082,6 @@ export async function POST(request: NextRequest) {
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    const errText = error instanceof Error ? error.message : String(error);
     const latencyMs = Number((performance.now() - requestStart).toFixed(1));
     recordAiTrace({
       traceId,
@@ -1089,9 +1102,10 @@ export async function POST(request: NextRequest) {
       status: "error",
     });
 
+    console.error("[assistant] upstream request failed", { traceId, type: error instanceof Error ? error.name : "Error" });
     return NextResponse.json(
-      { error: "gemini_request_failed", detail: errText, traceId },
-      { status: 502 }
+      { error: "gemini_request_failed", detail: "The assistant service could not complete this request. Please retry.", traceId },
+      { status: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

@@ -255,5 +255,8 @@ export async function DELETE(request: NextRequest) {
     return workspaceErrorResponse(delRes.status, delRes.message);
   }
 
-  return NextResponse.json({ deleted: true, eventId }, { status: 200 });
+  return NextResponse.json(
+    { deleted: true, eventId },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }

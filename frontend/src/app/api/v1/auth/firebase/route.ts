@@ -31,11 +31,15 @@ export async function POST(request: NextRequest) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idToken }),
         cache: "no-store",
+        signal: AbortSignal.timeout(5000),
       }
     );
 
     if (!verifyRes.ok) {
-      return NextResponse.json({ error: "invalid_firebase_token" }, { status: 401 });
+      return NextResponse.json(
+        { error: "invalid_firebase_token" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const payload = (await verifyRes.json()) as {
@@ -43,12 +47,16 @@ export async function POST(request: NextRequest) {
         localId?: string;
         email?: string;
         emailVerified?: boolean;
+        disabled?: boolean;
       }>;
     };
 
     const user = payload.users?.[0];
-    if (!user?.localId) {
-      return NextResponse.json({ error: "invalid_firebase_token" }, { status: 401 });
+    if (!user?.localId || user.disabled) {
+      return NextResponse.json(
+        { error: "invalid_firebase_token" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     const config = getConfig();

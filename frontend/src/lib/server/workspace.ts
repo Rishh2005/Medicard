@@ -57,12 +57,16 @@ export async function googleFetchJson<T = unknown>(
 }
 
 export function workspaceErrorResponse(status: number, message: string): NextResponse {
+  const safeDetail = message.replace(/Bearer\s+[A-Za-z0-9._\-]+/gi, "Bearer [REDACTED]").slice(0, 320);
   return NextResponse.json(
     {
       error: status === 401 ? "workspace_auth_expired" : "workspace_api_error",
-      detail: message,
+      detail: safeDetail,
     },
-    { status: status >= 400 && status < 600 ? status : 502 }
+    {
+      status: status >= 400 && status < 600 ? status : 502,
+      headers: { "Cache-Control": "no-store" },
+    }
   );
 }
 

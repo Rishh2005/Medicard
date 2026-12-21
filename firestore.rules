@@ -85,6 +85,7 @@ service cloud.firestore {
         && data.externalId.size() <= 200
         && data.externalUrl is string
         && data.externalUrl.size() <= 500
+        && data.externalUrl.matches('^https://.*')
         && (!('workflowId' in data) || isValidId(data.workflowId))
         && data.createdAt is timestamp;
     }

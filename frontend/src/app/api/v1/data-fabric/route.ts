@@ -91,7 +91,10 @@ export async function POST(request: NextRequest) {
           payload: { txId: tx.txId, entityRef },
         });
 
-        return NextResponse.json({ tx, snapshot: getPolyglotSnapshot() }, { status: 201 });
+        return NextResponse.json(
+          { tx, snapshot: getPolyglotSnapshot() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "mongo_insert": {
@@ -108,26 +111,38 @@ export async function POST(request: NextRequest) {
           data: input.data ?? {},
           createdBy: auth.user,
         });
-        return NextResponse.json({ document: doc, snapshot: getPolyglotSnapshot() }, { status: 201 });
+        return NextResponse.json(
+          { document: doc, snapshot: getPolyglotSnapshot() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "redis_set": {
         const key = typeof input.key === "string" ? input.key : "";
         const ttl = Math.min(3600, Math.max(5, Number(input.ttlSeconds) || 120));
         const entry = redisSet(key, input.value ?? "", ttl);
-        return NextResponse.json({ entry, snapshot: getPolyglotSnapshot() }, { status: 201 });
+        return NextResponse.json(
+          { entry, snapshot: getPolyglotSnapshot() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "redis_get": {
         const key = typeof input.key === "string" ? input.key : "";
         const result = redisGet(key);
-        return NextResponse.json({ result, snapshot: getPolyglotSnapshot() }, { status: 200 });
+        return NextResponse.json(
+          { result, snapshot: getPolyglotSnapshot() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "redis_flush": {
         const prefix = typeof input.prefix === "string" ? input.prefix : "";
         const removed = redisInvalidatePrefix(prefix);
-        return NextResponse.json({ removed, snapshot: getPolyglotSnapshot() }, { status: 200 });
+        return NextResponse.json(
+          { removed, snapshot: getPolyglotSnapshot() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "cassandra_batch": {
@@ -147,7 +162,10 @@ export async function POST(request: NextRequest) {
           payload: { seq: idx + 1, note },
         }));
         const written = cassandraWriteBatch(partitionKey, batch);
-        return NextResponse.json({ writtenCount: written.length, snapshot: getPolyglotSnapshot() }, { status: 201 });
+        return NextResponse.json(
+          { writtenCount: written.length, snapshot: getPolyglotSnapshot() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "elasticsearch_search": {
@@ -158,7 +176,10 @@ export async function POST(request: NextRequest) {
             ? (input.source as "all" | "postgres" | "mongodb" | "cassandra" | "neo4j" | "fhir")
             : "all";
         const searchResult = searchElasticsearch(queryText, source);
-        return NextResponse.json({ searchResult, snapshot: getPolyglotSnapshot() }, { status: 200 });
+        return NextResponse.json(
+          { searchResult, snapshot: getPolyglotSnapshot() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "neo4j_upsert": {
@@ -185,14 +206,20 @@ export async function POST(request: NextRequest) {
           toLabel: typeof input.toLabel === "string" ? input.toLabel : "",
           toType,
         });
-        return NextResponse.json({ graphResult: result, snapshot: getPolyglotSnapshot() }, { status: 201 });
+        return NextResponse.json(
+          { graphResult: result, snapshot: getPolyglotSnapshot() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "neo4j_traverse": {
         const startNodeId = typeof input.startNodeId === "string" ? input.startNodeId : "";
         const depth = Math.min(4, Math.max(1, Number(input.maxDepth) || 2));
         const traversal = neo4jTraverse(startNodeId, depth);
-        return NextResponse.json({ traversal }, { status: 200 });
+        return NextResponse.json(
+          { traversal },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "check_health": {
@@ -205,7 +232,10 @@ export async function POST(request: NextRequest) {
 
       case "reset_empty": {
         resetAllDataStores(false);
-        return NextResponse.json({ reset: true, snapshot: getPolyglotSnapshot() }, { status: 200 });
+        return NextResponse.json(
+          { reset: true, snapshot: getPolyglotSnapshot() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       default:

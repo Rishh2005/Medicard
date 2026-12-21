@@ -60,7 +60,10 @@ export async function POST(request: NextRequest) {
       actor: auth.user,
     });
 
-    return NextResponse.json({ document: doc, documents: listRagDocuments() }, { status: 201 });
+    return NextResponse.json(
+      { document: doc, documents: listRagDocuments() },
+      { status: 201, headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to add document" },
@@ -86,5 +89,8 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({ removed: true, documents: listRagDocuments() }, { status: 200 });
+  return NextResponse.json(
+    { removed: true, documents: listRagDocuments() },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }

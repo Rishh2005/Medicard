@@ -26,6 +26,7 @@ import {
   Video,
   Wrench,
 } from "lucide-react";
+import { safeExternalUrl } from "@/lib/safeUrl";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { SelectedFacility } from "./CareNetworkMapPanel";
@@ -1183,9 +1184,9 @@ export function SchedulingHubPanel() {
                     </p>
                   )}
                   <div className="ws-item-actions">
-                    {ev.hangoutLink && (
+                    {safeExternalUrl(ev.hangoutLink) && (
                       <a
-                        href={ev.hangoutLink}
+                        href={safeExternalUrl(ev.hangoutLink)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="primary-button"
@@ -1193,9 +1194,9 @@ export function SchedulingHubPanel() {
                         <Video size={12} /> Join Meet
                       </a>
                     )}
-                    {ev.htmlLink && (
+                    {safeExternalUrl(ev.htmlLink) && (
                       <a
-                        href={ev.htmlLink}
+                        href={safeExternalUrl(ev.htmlLink)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-button"
@@ -1268,14 +1269,16 @@ export function SchedulingHubPanel() {
                 <li key={sp.name} className="ws-item compact">
                   <div className="ws-item-head">
                     <b>Meet: {sp.meetingCode || sp.name}</b>
-                    <a
-                      href={sp.meetingUri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="primary-button"
-                    >
-                      <ExternalLink size={12} /> Join Now
-                    </a>
+                    {safeExternalUrl(sp.meetingUri) && (
+                      <a
+                        href={safeExternalUrl(sp.meetingUri)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="primary-button"
+                      >
+                        <ExternalLink size={12} /> Join Now
+                      </a>
+                    )}
                   </div>
                 </li>
               ))}

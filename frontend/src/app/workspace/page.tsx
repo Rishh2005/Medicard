@@ -3,6 +3,7 @@
 import { ExternalLink, Layers, Pin, Trash2 } from "lucide-react";
 import { useMediCard } from "@/components/MediCardProvider";
 import { WorkspaceHubPanel } from "@/components/WorkspaceHubPanel";
+import { safeExternalUrl } from "@/lib/safeUrl";
 
 export default function WorkspacePage() {
   const {
@@ -86,9 +87,9 @@ export default function WorkspacePage() {
                       <small>{link.kind.toUpperCase()}</small>
                     </div>
                     <div className="ws-item-actions">
-                      {link.externalUrl && (
+                      {safeExternalUrl(link.externalUrl) && (
                         <a
-                          href={link.externalUrl}
+                          href={safeExternalUrl(link.externalUrl)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-button"

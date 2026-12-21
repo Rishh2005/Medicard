@@ -132,7 +132,7 @@ export async function POST(request: NextRequest) {
         webViewLink: res.data.webViewLink || "https://tasks.google.com/",
       },
     },
-    { status: 201 }
+    { status: 201, headers: { "Cache-Control": "no-store" } }
   );
 }
 
@@ -179,7 +179,10 @@ export async function PATCH(request: NextRequest) {
     return workspaceErrorResponse(res.status, res.message);
   }
 
-  return NextResponse.json({ task: res.data }, { status: 200 });
+  return NextResponse.json(
+    { task: res.data },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function DELETE(request: NextRequest) {
@@ -207,5 +210,8 @@ export async function DELETE(request: NextRequest) {
     return workspaceErrorResponse(res.status, res.message);
   }
 
-  return NextResponse.json({ deleted: true, taskId }, { status: 200 });
+  return NextResponse.json(
+    { deleted: true, taskId },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }

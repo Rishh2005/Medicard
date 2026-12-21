@@ -169,11 +169,22 @@ function parseBackendEndpoint(spec: BackendSpec, rawValue: string): ParsedEndpoi
   }
 }
 
+const ALLOWED_OPTIONAL_DRIVERS = new Set([
+  "pg",
+  "redis",
+  "cassandra-driver",
+  "neo4j-driver",
+  "mongodb",
+]);
+
 /**
  * Runtime-only dynamic import so Next.js/Webpack builds cleanly even when
  * optional database driver packages are not installed in this environment.
  */
 async function optionalImport(moduleName: string): Promise<Record<string, unknown> | null> {
+  if (!ALLOWED_OPTIONAL_DRIVERS.has(moduleName)) {
+    return null;
+  }
   try {
     const loader = new Function("m", "return import(m)") as (
       m: string

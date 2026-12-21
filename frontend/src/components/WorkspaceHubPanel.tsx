@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ConfirmActionRequest } from "./ConfirmActionModal";
+import { safeExternalUrl } from "@/lib/safeUrl";
 
 type TabId = "gmail" | "calendar" | "tasks" | "meet" | "sheets" | "docs";
 
@@ -716,9 +717,9 @@ export function WorkspaceHubPanel({
                     </div>
                     {ev.location && <p>{ev.location}</p>}
                     <div className="ws-item-actions">
-                      {ev.hangoutLink && (
+                      {safeExternalUrl(ev.hangoutLink) && (
                         <a
-                          href={ev.hangoutLink}
+                          href={safeExternalUrl(ev.hangoutLink)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="secondary-button"
@@ -726,9 +727,9 @@ export function WorkspaceHubPanel({
                           <Video size={12} /> Join Meet
                         </a>
                       )}
-                      {ev.htmlLink && (
+                      {safeExternalUrl(ev.htmlLink) && (
                         <a
-                          href={ev.htmlLink}
+                          href={safeExternalUrl(ev.htmlLink)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-button"
@@ -948,14 +949,16 @@ export function WorkspaceHubPanel({
                       <small>{sp.meetingUri}</small>
                     </div>
                     <div className="ws-item-actions">
-                      <a
-                        href={sp.meetingUri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="primary-button"
-                      >
-                        <ExternalLink size={12} /> Join Meet
-                      </a>
+                      {safeExternalUrl(sp.meetingUri) && (
+                        <a
+                          href={safeExternalUrl(sp.meetingUri)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="primary-button"
+                        >
+                          <ExternalLink size={12} /> Join Meet
+                        </a>
+                      )}
                       <button
                         type="button"
                         className="secondary-button"
@@ -1055,14 +1058,16 @@ export function WorkspaceHubPanel({
               <div>
                 <div className="ws-item-head">
                   <b>{loadedSheet.title}</b>
-                  <a
-                    href={loadedSheet.spreadsheetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-button"
-                  >
-                    <ExternalLink size={12} /> Open in Sheets
-                  </a>
+                  {safeExternalUrl(loadedSheet.spreadsheetUrl) && (
+                    <a
+                      href={safeExternalUrl(loadedSheet.spreadsheetUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-button"
+                    >
+                      <ExternalLink size={12} /> Open in Sheets
+                    </a>
+                  )}
                 </div>
                 <div className="chip-row">
                   {loadedSheet.sheets.map((tabName) => (
@@ -1200,14 +1205,16 @@ export function WorkspaceHubPanel({
               <div>
                 <div className="ws-item-head">
                   <b>{loadedDoc.title}</b>
-                  <a
-                    href={loadedDoc.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-button"
-                  >
-                    <ExternalLink size={12} /> Open in Docs
-                  </a>
+                  {safeExternalUrl(loadedDoc.webViewLink) && (
+                    <a
+                      href={safeExternalUrl(loadedDoc.webViewLink)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-button"
+                    >
+                      <ExternalLink size={12} /> Open in Docs
+                    </a>
+                  )}
                 </div>
                 <pre className="doc-preview-box">{loadedDoc.text || "(Empty document)"}</pre>
                 <form className="mt-form" onSubmit={handleAppendDoc}>

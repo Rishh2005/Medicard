@@ -53,14 +53,20 @@ export async function POST(request: NextRequest) {
           actor: auth.user,
           idempotencyKey: typeof input.idempotencyKey === "string" ? input.idempotencyKey : undefined,
         });
-        return NextResponse.json({ ticket, tickets: listSupportTickets() }, { status: 201 });
+        return NextResponse.json(
+          { ticket, tickets: listSupportTickets() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "update_ticket_status": {
         const ticketId = typeof input.ticketId === "string" ? input.ticketId.trim() : "";
         const status = (typeof input.status === "string" ? input.status.trim() : "open") as SupportTicket["status"];
         const ticket = updateSupportTicketStatus(ticketId, status, auth.user);
-        return NextResponse.json({ ticket, tickets: listSupportTickets() }, { status: 200 });
+        return NextResponse.json(
+          { ticket, tickets: listSupportTickets() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "create_refund": {
@@ -72,7 +78,10 @@ export async function POST(request: NextRequest) {
           actor: auth.user,
           idempotencyKey: typeof input.idempotencyKey === "string" ? input.idempotencyKey : undefined,
         });
-        return NextResponse.json({ refund, refunds: listRefundRequests() }, { status: 201 });
+        return NextResponse.json(
+          { refund, refunds: listRefundRequests() },
+          { status: 201, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       case "approve_refund":
@@ -80,7 +89,10 @@ export async function POST(request: NextRequest) {
         const refundId = typeof input.refundId === "string" ? input.refundId.trim() : "";
         const decision = action === "approve_refund" ? "approved" : "rejected";
         const refund = decideRefundRecord(refundId, decision, auth.user, auth.scopes);
-        return NextResponse.json({ refund, refunds: listRefundRequests() }, { status: 200 });
+        return NextResponse.json(
+          { refund, refunds: listRefundRequests() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
       }
 
       default:

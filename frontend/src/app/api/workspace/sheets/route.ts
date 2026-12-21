@@ -100,7 +100,7 @@ export async function POST(request: NextRequest) {
     if (spreadsheetId && firstTab && headerRow.length > 0) {
       const range = `'${firstTab.replace(/'/g, "''")}'!A1`;
       await googleFetchJson(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=RAW`,
         token,
         {
           method: "POST",
@@ -116,7 +116,7 @@ export async function POST(request: NextRequest) {
         spreadsheetUrl:
           createRes.data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
       },
-      { status: 201 }
+      { status: 201, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -147,7 +147,7 @@ export async function POST(request: NextRequest) {
 
   const range = `'${targetTab.replace(/'/g, "''")}'!A1`;
   const appendRes = await googleFetchJson(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=RAW`,
     token,
     {
       method: "POST",
@@ -159,5 +159,8 @@ export async function POST(request: NextRequest) {
     return workspaceErrorResponse(appendRes.status, appendRes.message);
   }
 
-  return NextResponse.json({ appended: true, spreadsheetId, activeSheet: targetTab }, { status: 200 });
+  return NextResponse.json(
+    { appended: true, spreadsheetId, activeSheet: targetTab },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
 }
