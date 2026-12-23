@@ -389,11 +389,183 @@ export function persistPolyglot(): void {
   }
 }
 
+function hashDemoPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+function ensureDefaultDemoUsers(state: PolyglotEngineState): void {
+  const now = new Date().toISOString();
+  let changed = false;
+
+  if (!state.postgres.users.has("doctor@medicard.in")) {
+    state.postgres.users.set("doctor@medicard.in", {
+      id: "usr_demo_doctor_01",
+      username: "doctor@medicard.in",
+      displayName: "Dr. Ananya Sharma",
+      role: "clinician",
+      accountType: "doctor",
+      profile: {
+        accountType: "doctor",
+        phone: "+91 98110 24580",
+        specialization: "General Medicine",
+        licenseNumber: "NMC-DEL-20419",
+        department: "Internal Medicine & Acute Care",
+        facilityName: "Apollo Care Hospital",
+        city: "New Delhi",
+        state: "Delhi",
+        country: "India",
+        experienceYears: 11,
+        consultationFee: "₹700",
+        shiftHours: "09:00 AM – 06:00 PM",
+        languagesSpoken: ["English", "Hindi", "Punjabi"],
+        bio: "Senior physician managing acute triage, chronic care coordination, and multilingual patient consultations.",
+        preferredLanguage: "en",
+        onboardingCompleted: true,
+      },
+      passwordHash: hashDemoPassword("Doctor@1234"),
+      scopes: ["records:read", "records:write", "clinical:route", "identity:verify"],
+      createdAt: now,
+      updatedAt: now,
+    });
+    changed = true;
+  }
+
+  if (!state.postgres.users.has("hospital@medicard.in")) {
+    state.postgres.users.set("hospital@medicard.in", {
+      id: "usr_demo_hospital_01",
+      username: "hospital@medicard.in",
+      displayName: "Apollo Care Hospital",
+      role: "coordinator",
+      accountType: "hospital",
+      profile: {
+        accountType: "hospital",
+        emergencyPhone: "+91 11 4000 1080",
+        phone: "+91 11 4000 1000",
+        facilityName: "Apollo Care Hospital",
+        facilityType: "Multi-Specialty Hospital",
+        licenseNumber: "NABH-HOSP-88412",
+        bedCount: 180,
+        icuBeds: 28,
+        departments: ["Emergency & Trauma", "Cardiology", "General Medicine", "Pediatrics"],
+        languagesSpoken: ["English", "Hindi", "Bengali", "Tamil"],
+        insuranceAccepted: "ABHA / PM-JAY, Star Health, HDFC Ergo, ICICI Lombard",
+        city: "New Delhi",
+        state: "Delhi",
+        country: "India",
+        hospitalVerified: true,
+        verificationMethod: "env_master",
+        preferredLanguage: "en",
+        onboardingCompleted: true,
+      },
+      passwordHash: hashDemoPassword("Hospital@1234"),
+      scopes: ["records:read", "records:write", "clinical:route", "identity:verify"],
+      createdAt: now,
+      updatedAt: now,
+    });
+    changed = true;
+  }
+
+  const hasAnyPatient = Array.from(state.postgres.users.values()).some(
+    (u) => u.accountType === "patient"
+  );
+  if (!hasAnyPatient) {
+    state.postgres.users.set("aarav@medicard.in", {
+      id: "usr_demo_patient_01",
+      username: "aarav@medicard.in",
+      displayName: "Aarav Verma",
+      role: "patient",
+      accountType: "patient",
+      profile: {
+        accountType: "patient",
+        phone: "+91 98201 33412",
+        emergencyPhone: "+91 98201 99881",
+        city: "Mumbai",
+        state: "Maharashtra",
+        country: "India",
+        preferredLanguage: "hi",
+        languagesSpoken: ["Hindi", "English", "Marathi"],
+        onboardingCompleted: true,
+        healthSurvey: {
+          ageGroup: "30-44",
+          gender: "Male",
+          bloodGroup: "O+",
+          heightCm: 174,
+          weightKg: 72,
+          allergies: "Penicillin",
+          conditions: ["Hypertension"],
+          currentMedications: "Telmisartan 40mg daily",
+          smokingStatus: "never",
+          exerciseFrequency: "moderate",
+          primaryGoal: "Keep blood pressure stable and carry QR emergency info",
+          emergencyContactName: "Riya Verma",
+          emergencyContactPhone: "+91 98201 99881",
+          consentGiven: true,
+          completedAt: now,
+        },
+      },
+      passwordHash: hashDemoPassword("Patient@1234"),
+      scopes: ["records:read"],
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    state.postgres.users.set("meera@medicard.in", {
+      id: "usr_demo_patient_02",
+      username: "meera@medicard.in",
+      displayName: "Meera Nair",
+      role: "patient",
+      accountType: "patient",
+      profile: {
+        accountType: "patient",
+        phone: "+91 98450 51209",
+        emergencyPhone: "+91 98450 77001",
+        city: "Bengaluru",
+        state: "Karnataka",
+        country: "India",
+        preferredLanguage: "ml",
+        languagesSpoken: ["Malayalam", "English", "Kannada"],
+        onboardingCompleted: true,
+        healthSurvey: {
+          ageGroup: "45-59",
+          gender: "Female",
+          bloodGroup: "B+",
+          heightCm: 161,
+          weightKg: 60,
+          allergies: "Sulfa drugs",
+          conditions: ["Diabetes", "Asthma"],
+          currentMedications: "Metformin 500mg BD, Budesonide inhaler PRN",
+          smokingStatus: "never",
+          exerciseFrequency: "light",
+          primaryGoal: "Track daily medications and share info quickly at OPD",
+          emergencyContactName: "Karthik Nair",
+          emergencyContactPhone: "+91 98450 77001",
+          consentGiven: true,
+          completedAt: now,
+        },
+      },
+      passwordHash: hashDemoPassword("Patient@1234"),
+      scopes: ["records:read"],
+      createdAt: now,
+      updatedAt: now,
+    });
+    changed = true;
+  }
+
+  if (changed) {
+    globalForPolyglot.__medicardPolyglot = state;
+    persistPolyglot();
+  }
+}
+
 export function getPolyglot(): PolyglotEngineState {
   ensureDbInitialized();
   if (!globalForPolyglot.__medicardPolyglot || !globalForPolyglot.__medicardPolyglotLoaded) {
-    globalForPolyglot.__medicardPolyglot = loadPolyglotFromDisk();
+    const loaded = loadPolyglotFromDisk();
+    globalForPolyglot.__medicardPolyglot = loaded;
     globalForPolyglot.__medicardPolyglotLoaded = true;
+    ensureDefaultDemoUsers(loaded);
   }
   return globalForPolyglot.__medicardPolyglot;
 }

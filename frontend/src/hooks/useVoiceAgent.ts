@@ -75,6 +75,62 @@ function pickBestVoice(langCode: string): SpeechSynthesisVoice | null {
   );
 }
 
+function splitSpeechChunks(text: string): string[] {
+  const cleaned = text.replace(/\*\*/g, "").replace(/[•#`_]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return [];
+  const sentences = cleaned.match(/[^.!?।؟\n]+[.!?।؟]?/g) || [cleaned];
+  const chunks: string[] = [];
+  let buf = "";
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if ((buf ? `${buf} ${trimmed}` : trimmed).length <= 175) {
+      buf = buf ? `${buf} ${trimmed}` : trimmed;
+    } else {
+      if (buf) chunks.push(buf);
+      if (trimmed.length <= 175) {
+        buf = trimmed;
+      } else {
+        const words = trimmed.split(" ");
+        let piece = "";
+        for (const w of words) {
+          if ((piece ? `${piece} ${w}` : w).length <= 175) {
+            piece = piece ? `${piece} ${w}` : w;
+          } else {
+            if (piece) chunks.push(piece);
+            piece = w;
+          }
+        }
+        buf = piece;
+      }
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks.slice(0, 6);
+}
+
+function pickSupportedAudioMime(): { mimeType?: string; ext: string } {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return { ext: "webm" };
+  }
+  const candidates: Array<{ mime: string; ext: string }> = [
+    { mime: "audio/webm;codecs=opus", ext: "webm" },
+    { mime: "audio/webm", ext: "webm" },
+    { mime: "audio/mp4", ext: "m4a" },
+    { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+  ];
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mime)) {
+        return { mimeType: c.mime, ext: c.ext };
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return { ext: "webm" };
+}
+
 export function useVoiceAgent() {
   const router = useRouter();
   const {
@@ -100,6 +156,7 @@ export function useVoiceAgent() {
   const [statusNote, setStatusNote] = useState("");
   const [actionToast, setActionToast] = useState("");
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [micLevel, setMicLevel] = useState(0);
 
   const liveCallRef = useRef(false);
   const mutedRef = useRef(false);
@@ -109,9 +166,17 @@ export function useVoiceAgent() {
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
+  const abortClipRef = useRef(false);
+  const preferRecorderRef = useRef(false);
   const isSendingRef = useRef(false);
   const restartTimerRef = useRef<number | null>(null);
+  const silenceDebounceRef = useRef<number | null>(null);
+  const speechWatchdogRef = useRef<number | null>(null);
+  const speechResumeIntervalRef = useRef<number | null>(null);
+  const speechSessionRef = useRef(0);
 
   useEffect(() => {
     liveCallRef.current = liveCallActive;
@@ -128,6 +193,19 @@ export function useVoiceAgent() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  // Preload browser speechSynthesis voices
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.getVoices();
+    const onVoicesChanged = () => {
+      window.speechSynthesis.getVoices();
+    };
+    window.speechSynthesis.addEventListener?.("voiceschanged", onVoicesChanged);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", onVoicesChanged);
+    };
+  }, []);
 
   // Persist recent chat locally so offline & returning users keep their conversation
   useEffect(() => {
@@ -150,10 +228,25 @@ export function useVoiceAgent() {
     }
   }, [messages]);
 
-  const clearRestartTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
+    }
+    if (silenceDebounceRef.current !== null) {
+      window.clearTimeout(silenceDebounceRef.current);
+      silenceDebounceRef.current = null;
+    }
+  }, []);
+
+  const clearSpeechTimers = useCallback(() => {
+    if (speechWatchdogRef.current !== null) {
+      window.clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    if (speechResumeIntervalRef.current !== null) {
+      window.clearInterval(speechResumeIntervalRef.current);
+      speechResumeIntervalRef.current = null;
     }
   }, []);
 
@@ -164,102 +257,204 @@ export function useVoiceAgent() {
     }, 3400);
   }, []);
 
+  const stopAudioMonitor = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => undefined);
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  }, []);
+
   const stopStream = useCallback(() => {
+    stopAudioMonitor();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+  }, [stopAudioMonitor]);
+
+  const unlockSpeechSynthesis = useCallback(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.resume();
+      const primer = new SpeechSynthesisUtterance("");
+      primer.volume = 0;
+      window.speechSynthesis.speak(primer);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    speechSessionRef.current += 1;
+    clearSpeechTimers();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setSpeakingMsgId(null);
     setVoiceState((prev) => (prev === "speaking" ? "idle" : prev));
-  }, []);
+  }, [clearSpeechTimers]);
 
-  const stopListening = useCallback(() => {
-    clearRestartTimer();
-    if (recognitionRef.current) {
-      const rec = recognitionRef.current;
-      recognitionRef.current = null;
-      rec.onend = null;
-      rec.onerror = null;
-      rec.onresult = null;
-      try {
-        rec.abort();
-      } catch {
-        // ignore
+  const stopListening = useCallback(
+    (abortClip = false) => {
+      clearTimers();
+      abortClipRef.current = abortClip;
+
+      if (recognitionRef.current) {
+        const rec = recognitionRef.current;
+        if (abortClip) {
+          recognitionRef.current = null;
+          rec.onend = null;
+          rec.onerror = null;
+          rec.onresult = null;
+          try {
+            rec.abort();
+          } catch {
+            // ignore
+          }
+        } else {
+          try {
+            rec.stop();
+          } catch {
+            recognitionRef.current = null;
+          }
+        }
       }
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // ignore
+
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          stopStream();
+        }
+      } else {
+        stopStream();
       }
-    }
-    stopStream();
-    setVoiceState((prev) => (prev === "listening" ? "idle" : prev));
-  }, [clearRestartTimer, stopStream]);
+
+      if (abortClip) {
+        setVoiceState((prev) => (prev === "listening" ? "idle" : prev));
+      }
+    },
+    [clearTimers, stopStream]
+  );
 
   const endLiveCall = useCallback(() => {
     liveCallRef.current = false;
     setLiveCallActive(false);
     setLiveTranscript("");
     setStatusNote("");
-    clearRestartTimer();
-    stopListening();
+    stopListening(true);
     stopSpeaking();
-  }, [clearRestartTimer, stopListening, stopSpeaking]);
+    setVoiceState("idle");
+  }, [stopListening, stopSpeaking]);
 
   useEffect(() => {
     return () => {
       liveCallRef.current = false;
-      clearRestartTimer();
-      stopListening();
+      clearTimers();
+      clearSpeechTimers();
+      stopListening(true);
       stopSpeaking();
     };
-  }, [clearRestartTimer, stopListening, stopSpeaking]);
+  }, [clearSpeechTimers, clearTimers, stopListening, stopSpeaking]);
 
   const speak = useCallback(
     (text: string, langCode?: string, msgId?: string, onFinished?: () => void) => {
       if (mutedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        setVoiceState("idle");
         onFinished?.();
         return;
       }
+
+      speechSessionRef.current += 1;
+      const mySession = speechSessionRef.current;
+      clearSpeechTimers();
       window.speechSynthesis.cancel();
-      const cleaned = text.replace(/\*\*/g, "").replace(/[•#]/g, " ").trim().slice(0, 420);
-      if (!cleaned) {
+
+      const chunks = splitSpeechChunks(text);
+      if (chunks.length === 0) {
+        setVoiceState("idle");
         onFinished?.();
         return;
       }
-      const utter = new SpeechSynthesisUtterance(cleaned);
+
       const chosenLang = langCode || preferredLanguage;
-      utter.lang = toSpeechLocale(chosenLang);
+      const locale = toSpeechLocale(chosenLang);
       const voice = pickBestVoice(chosenLang);
-      if (voice) utter.voice = voice;
-      utter.rate = 0.96;
-      utter.pitch = 1.0;
 
       if (msgId) setSpeakingMsgId(msgId);
       setVoiceState("speaking");
 
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
+      // Keep Chrome speechSynthesis awake during playback
+      speechResumeIntervalRef.current = window.setInterval(() => {
+        if (speechSessionRef.current === mySession && "speechSynthesis" in window) {
+          try {
+            if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+          } catch {
+            // ignore
+          }
+        }
+      }, 2800);
+
+      let index = 0;
+
+      const finishAll = () => {
+        if (speechSessionRef.current !== mySession) return;
+        clearSpeechTimers();
         setSpeakingMsgId(null);
         setVoiceState("idle");
         onFinished?.();
       };
-      utter.onend = finish;
-      utter.onerror = finish;
 
-      window.speechSynthesis.speak(utter);
+      const speakNext = () => {
+        if (speechSessionRef.current !== mySession || mutedRef.current) {
+          finishAll();
+          return;
+        }
+        if (index >= chunks.length) {
+          finishAll();
+          return;
+        }
+
+        const chunk = chunks[index];
+        index += 1;
+        const utter = new SpeechSynthesisUtterance(chunk);
+        utter.lang = locale;
+        if (voice) utter.voice = voice;
+        utter.rate = 0.98;
+        utter.pitch = 1.0;
+
+        let settled = false;
+        const settle = () => {
+          if (settled) return;
+          settled = true;
+          if (speechWatchdogRef.current !== null) {
+            window.clearTimeout(speechWatchdogRef.current);
+            speechWatchdogRef.current = null;
+          }
+          speakNext();
+        };
+
+        const wordEstimateMs = Math.max(4500, chunk.split(/\s+/).length * 620 + 2500);
+        speechWatchdogRef.current = window.setTimeout(settle, wordEstimateMs);
+
+        utter.onend = settle;
+        utter.onerror = settle;
+
+        try {
+          window.speechSynthesis.speak(utter);
+        } catch {
+          finishAll();
+        }
+      };
+
+      speakNext();
     },
-    [preferredLanguage]
+    [clearSpeechTimers, preferredLanguage]
   );
 
   const applyAutoActions = useCallback(
@@ -357,8 +552,8 @@ export function useVoiceAgent() {
   const startListeningRef = useRef<(() => void) | null>(null);
 
   const scheduleNextListen = useCallback(
-    (delayMs = 220) => {
-      clearRestartTimer();
+    (delayMs = 240) => {
+      clearTimers();
       if (!liveCallRef.current) return;
       restartTimerRef.current = window.setTimeout(() => {
         if (liveCallRef.current && !isSendingRef.current) {
@@ -366,7 +561,7 @@ export function useVoiceAgent() {
         }
       }, delayMs);
     },
-    [clearRestartTimer]
+    [clearTimers]
   );
 
   const sendMessage = useCallback(
@@ -387,7 +582,7 @@ export function useVoiceAgent() {
       setMessages((prev) => [...prev, { id: userId, role: "user", text, mode: activeMode }]);
       setLiveTranscript("");
 
-      // STEP 1: Zero-lag local brain (instant response < 10ms, works 100% offline!)
+      // STEP 1: Zero-lag local brain (instant response < 10ms, works 100% offline)
       const localHit = runLocalVoiceBrain({
         message: text,
         portal: accountType,
@@ -418,7 +613,7 @@ export function useVoiceAgent() {
 
         if (shouldSpeak) {
           speak(localHit.spokenReply, localHit.speakLang || preferredLanguage, assistantId, () => {
-            scheduleNextListen(220);
+            scheduleNextListen(240);
           });
         } else {
           setVoiceState("idle");
@@ -426,7 +621,7 @@ export function useVoiceAgent() {
         return;
       }
 
-      // STEP 2: Online Groq / Gemini response with fast timeout so live voice never stalls
+      // STEP 2: Online Groq / Gemini response with clean timeout
       setVoiceState("thinking");
       setStatusNote(activeMode === "translate" ? "Translating…" : "Thinking…");
 
@@ -489,7 +684,7 @@ export function useVoiceAgent() {
 
         if (shouldSpeak) {
           speak(data.spokenReply || replyText, data.speakLang || preferredLanguage, assistantId, () => {
-            scheduleNextListen(220);
+            scheduleNextListen(240);
           });
         } else {
           setVoiceState("idle");
@@ -517,46 +712,194 @@ export function useVoiceAgent() {
   );
 
   const uploadWhisperAudio = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, ext: string, onDictated?: (text: string) => void) => {
       setVoiceState("thinking");
-      setStatusNote("Listening complete…");
+      setStatusNote("Understanding your voice…");
       try {
         const form = new FormData();
-        form.append("audio", blob, "speech.webm");
+        form.append("audio", blob, `speech.${ext}`);
         form.append("sourceLang", preferredLanguage);
-        form.append("targetLang", modeRef.current === "translate" ? targetLangRef.current : preferredLanguage);
+        form.append(
+          "targetLang",
+          modeRef.current === "translate" ? targetLangRef.current : preferredLanguage
+        );
 
         const res = await fetch("/api/ai/voice", { method: "POST", body: form, cache: "no-store" });
-        const data = (await res.json()) as { transcript?: string; error?: string };
-        if (data.transcript) {
-          await sendMessage(data.transcript, { speakReply: true });
+        const data = (await res.json()) as {
+          transcript?: string;
+          error?: string;
+          message?: string;
+        };
+
+        if (data.transcript && data.transcript.trim()) {
+          const cleanTranscript = data.transcript.trim();
+          setLiveTranscript(cleanTranscript);
+          if (onDictated) {
+            onDictated(cleanTranscript);
+            setStatusNote("");
+            setVoiceState("idle");
+          } else {
+            await sendMessage(cleanTranscript, { speakReply: true });
+          }
           return;
         }
-        setStatusNote(data.error || "Could not hear clearly.");
+
+        setStatusNote(data.error || data.message || "Didn't catch that. Speak again anytime.");
         setVoiceState("idle");
+        if (liveCallRef.current) {
+          scheduleNextListen(600);
+        }
       } catch {
-        setStatusNote("Offline right now. Use type or browser microphone.");
+        setStatusNote("Voice upload offline. Check connection or type your question.");
         setVoiceState("idle");
+        if (liveCallRef.current) {
+          scheduleNextListen(900);
+        }
       }
     },
-    [preferredLanguage, sendMessage]
+    [preferredLanguage, scheduleNextListen, sendMessage]
+  );
+
+  const startMediaRecorderListening = useCallback(
+    (onDictated?: (text: string) => void) => {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder === "undefined"
+      ) {
+        setVoiceState("idle");
+        setStatusNote("Microphone is unavailable in this browser. You can type below.");
+        return;
+      }
+
+      abortClipRef.current = false;
+      void navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          streamRef.current = stream;
+          audioChunksRef.current = [];
+
+          const { mimeType, ext } = pickSupportedAudioMime();
+          const recorder = mimeType
+            ? new MediaRecorder(stream, { mimeType })
+            : new MediaRecorder(stream);
+          mediaRecorderRef.current = recorder;
+
+          let heardSpeech = false;
+          let lastSpeechAt = Date.now();
+          const startedAt = Date.now();
+
+          // Real-time Web Audio VAD + live equalizer level meter
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            try {
+              const ctx = new AudioCtx();
+              audioCtxRef.current = ctx;
+              const src = ctx.createMediaStreamSource(stream);
+              const analyser = ctx.createAnalyser();
+              analyser.fftSize = 512;
+              src.connect(analyser);
+              const buf = new Uint8Array(analyser.frequencyBinCount);
+
+              const tick = () => {
+                if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== "recording") {
+                  return;
+                }
+                analyser.getByteTimeDomainData(buf);
+                let sum = 0;
+                for (let i = 0; i < buf.length; i += 1) {
+                  const v = (buf[i] - 128) / 128;
+                  sum += v * v;
+                }
+                const rms = Math.sqrt(sum / buf.length);
+                const level = Math.min(1, rms * 6.5);
+                setMicLevel(level);
+
+                const now = Date.now();
+                if (rms > 0.022) {
+                  heardSpeech = true;
+                  lastSpeechAt = now;
+                } else if (
+                  (heardSpeech && now - lastSpeechAt > 1300) ||
+                  (!heardSpeech && now - startedAt > 7500) ||
+                  now - startedAt > 18000
+                ) {
+                  if (mediaRecorderRef.current.state === "recording") {
+                    mediaRecorderRef.current.stop();
+                    return;
+                  }
+                }
+                rafRef.current = window.requestAnimationFrame(tick);
+              };
+              rafRef.current = window.requestAnimationFrame(tick);
+            } catch {
+              // ignore analyser fallback
+            }
+          }
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+          };
+
+          recorder.onstop = () => {
+            mediaRecorderRef.current = null;
+            stopStream();
+            if (abortClipRef.current) {
+              setVoiceState("idle");
+              return;
+            }
+            const blob = new Blob(audioChunksRef.current, { type: mimeType || "audio/webm" });
+            if (blob.size < 900) {
+              setVoiceState("idle");
+              if (liveCallRef.current) {
+                scheduleNextListen(280);
+              } else {
+                setStatusNote("Couldn't hear speech. Tap Mic and speak clearly.");
+              }
+              return;
+            }
+            void uploadWhisperAudio(blob, ext, onDictated);
+          };
+
+          setVoiceState("listening");
+          setStatusNote("Listening… pause briefly when done.");
+          recorder.start(250);
+        })
+        .catch(() => {
+          setVoiceState("idle");
+          setStatusNote("Please allow microphone permission in your browser settings.");
+        });
+    },
+    [scheduleNextListen, stopStream, uploadWhisperAudio]
   );
 
   const startListening = useCallback(
     (onDictated?: (text: string) => void) => {
       if (isSendingRef.current) return;
-      clearRestartTimer();
+      clearTimers();
       stopSpeaking();
+      unlockSpeechSynthesis();
       setStatusNote("");
 
-      // Tear down any previous instance cleanly so there is zero double-triggering
+      // Tear down any previous recognizer cleanly
       if (recognitionRef.current) {
+        const prevRec = recognitionRef.current;
+        recognitionRef.current = null;
+        prevRec.onend = null;
+        prevRec.onerror = null;
+        prevRec.onresult = null;
         try {
-          recognitionRef.current.abort();
+          prevRec.abort();
         } catch {
           // ignore
         }
-        recognitionRef.current = null;
+      }
+
+      if (preferRecorderRef.current) {
+        startMediaRecorderListening(onDictated);
+        return;
       }
 
       const win = window as unknown as {
@@ -569,50 +912,93 @@ export function useVoiceAgent() {
         try {
           const rec = new RecognitionCtor();
           rec.lang = toSpeechLocale(preferredLanguage);
-          rec.continuous = false;
+          rec.continuous = true;
           rec.interimResults = true;
           rec.maxAlternatives = 1;
 
           let finalHeard = "";
+          let latestCombined = "";
           let handled = false;
 
           rec.onresult = (event) => {
-            let interim = "";
+            let rebuiltFinal = "";
+            let rebuiltInterim = "";
             for (let i = 0; i < event.results.length; i += 1) {
               const res = event.results[i];
               const chunk = res?.[0]?.transcript || "";
-              if (res?.isFinal) finalHeard += `${chunk} `;
-              else interim += chunk;
+              if (res?.isFinal) rebuiltFinal += `${chunk} `;
+              else rebuiltInterim += chunk;
             }
-            const combined = (finalHeard || interim).trim();
-            setLiveTranscript(combined);
-            if (onDictated && combined) onDictated(combined);
+            finalHeard = rebuiltFinal;
+            latestCombined = `${rebuiltFinal} ${rebuiltInterim}`.trim();
+            setLiveTranscript(latestCombined);
+            setMicLevel(latestCombined ? 0.68 : 0.2);
+
+            if (onDictated && latestCombined) {
+              onDictated(latestCombined);
+            }
+
+            if (silenceDebounceRef.current !== null) {
+              window.clearTimeout(silenceDebounceRef.current);
+            }
+            if (latestCombined && !onDictated) {
+              silenceDebounceRef.current = window.setTimeout(() => {
+                if (!handled && recognitionRef.current === rec) {
+                  try {
+                    rec.stop();
+                  } catch {
+                    // ignore
+                  }
+                }
+              }, 1150);
+            }
           };
 
           rec.onerror = (event) => {
             if (handled) return;
-            if (event?.error === "aborted") return;
+            const errType = event?.error || "";
+            if (errType === "aborted") return;
             handled = true;
+            clearTimers();
             recognitionRef.current = null;
-            if (event?.error === "no-speech" && liveCallRef.current) {
-              scheduleNextListen(180);
+            setMicLevel(0);
+
+            if (errType === "no-speech") {
+              if (liveCallRef.current) {
+                scheduleNextListen(200);
+              } else {
+                setVoiceState("idle");
+                setStatusNote("Didn't hear speech. Tap Mic and speak again.");
+              }
               return;
             }
-            setVoiceState("idle");
-            setStatusNote("Mic couldn't hear clearly. Tap Speak to try again.");
+
+            if (errType === "not-allowed") {
+              setVoiceState("idle");
+              setStatusNote("Please allow microphone access in your browser bar.");
+              return;
+            }
+
+            // On network / service-not-allowed / audio-capture, seamlessly switch to MediaRecorder + Whisper
+            preferRecorderRef.current = true;
+            startMediaRecorderListening(onDictated);
           };
 
           rec.onend = () => {
             if (handled) return;
             handled = true;
+            clearTimers();
             recognitionRef.current = null;
-            const spoken = finalHeard.trim();
+            setMicLevel(0);
+
+            const spoken = (finalHeard.trim() || latestCombined).trim();
             if (spoken && !onDictated) {
               void sendMessage(spoken, { speakReply: true });
             } else if (spoken && onDictated) {
+              onDictated(spoken);
               setVoiceState("idle");
             } else if (liveCallRef.current) {
-              scheduleNextListen(180);
+              scheduleNextListen(220);
             } else {
               setVoiceState("idle");
             }
@@ -621,42 +1007,25 @@ export function useVoiceAgent() {
           recognitionRef.current = rec;
           setLiveTranscript("");
           setVoiceState("listening");
+          setStatusNote("Listening… speak naturally");
           rec.start();
           return;
         } catch {
-          // Fallback to MediaRecorder
+          preferRecorderRef.current = true;
         }
       }
 
-      if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
-        void navigator.mediaDevices
-          .getUserMedia({ audio: true })
-          .then((stream) => {
-            streamRef.current = stream;
-            audioChunksRef.current = [];
-            const recorder = new MediaRecorder(stream);
-            mediaRecorderRef.current = recorder;
-            recorder.ondataavailable = (ev) => {
-              if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-            };
-            recorder.onstop = () => {
-              stopStream();
-              const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-              if (blob.size > 0) void uploadWhisperAudio(blob);
-            };
-            setVoiceState("listening");
-            setStatusNote("Listening… tap Stop when done.");
-            recorder.start();
-          })
-          .catch(() => {
-            setVoiceState("idle");
-            setStatusNote("Allow microphone access or type your message below.");
-          });
-      } else {
-        setStatusNote("Voice input is unavailable here. You can type below.");
-      }
+      startMediaRecorderListening(onDictated);
     },
-    [clearRestartTimer, preferredLanguage, scheduleNextListen, sendMessage, stopSpeaking, stopStream, uploadWhisperAudio]
+    [
+      clearTimers,
+      preferredLanguage,
+      scheduleNextListen,
+      sendMessage,
+      startMediaRecorderListening,
+      stopSpeaking,
+      unlockSpeechSynthesis,
+    ]
   );
 
   useEffect(() => {
@@ -664,11 +1033,12 @@ export function useVoiceAgent() {
   }, [startListening]);
 
   const startLiveCall = useCallback(() => {
+    unlockSpeechSynthesis();
     liveCallRef.current = true;
     setLiveCallActive(true);
     setMuted(false);
     startListening();
-  }, [startListening]);
+  }, [startListening, unlockSpeechSynthesis]);
 
   const clearMessages = useCallback(() => {
     stopSpeaking();
@@ -685,6 +1055,7 @@ export function useVoiceAgent() {
   return {
     messages,
     voiceState,
+    micLevel,
     liveTranscript,
     liveCallActive,
     muted,

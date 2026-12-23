@@ -225,8 +225,8 @@ function verifyInternal(
     return { valid: false, error: "Please enter a valid hospital verification code." };
   }
 
-  // 1. Env-configured master hospital network codes
-  const envCodes = getEnvMasterCodes();
+  // 1. Env-configured master hospital network codes + built-in demo preview code
+  const envCodes = [...getEnvMasterCodes(), "MC-HOSP-DEMO26"];
   const candidateHash = hashCode(code, "env");
   for (const master of envCodes) {
     if (safeEqualHex(hashCode(master, "env"), candidateHash)) {

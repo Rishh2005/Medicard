@@ -173,8 +173,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       title: "Delete your MediCard account?",
       description:
         "This permanently removes your profile, health survey, saved chat history, and offline records on this device. This action cannot be undone.",
+      details: [],
       confirmLabel: "Delete Account",
-      tone: "danger",
+      destructive: true,
       onConfirm: async () => {
         await deleteAccount();
       },

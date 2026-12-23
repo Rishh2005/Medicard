@@ -364,7 +364,7 @@ export default function UnifiedVoiceAssistantPage() {
             className={`gpt-mic-btn ${agent.voiceState === "listening" ? "listening" : ""}`}
             onClick={() =>
               agent.voiceState === "listening"
-                ? agent.stopListening()
+                ? agent.stopListening(false)
                 : agent.startListening((heard) => setDraft(heard))
             }
             aria-label="Speak into message box"
@@ -429,10 +429,20 @@ export default function UnifiedVoiceAssistantPage() {
             <button
               type="button"
               className={`voice-orb-btn xlarge state-${agent.voiceState}`}
+              style={
+                agent.voiceState === "listening" && agent.micLevel > 0.05
+                  ? { transform: `scale(${(1 + agent.micLevel * 0.14).toFixed(3)})` }
+                  : undefined
+              }
               onClick={() => {
-                if (agent.voiceState === "speaking") agent.stopSpeaking();
-                else if (agent.voiceState === "listening") agent.stopListening();
-                else agent.startListening();
+                if (agent.voiceState === "speaking") {
+                  agent.stopSpeaking();
+                  agent.startListening();
+                } else if (agent.voiceState === "listening") {
+                  agent.stopListening(false);
+                } else {
+                  agent.startListening();
+                }
               }}
             >
               {agent.voiceState === "listening" ? (
@@ -443,6 +453,23 @@ export default function UnifiedVoiceAssistantPage() {
                 <Sparkles size={42} />
               )}
             </button>
+
+            <div className={`voice-live-bars lg state-${agent.voiceState}`} aria-hidden="true">
+              {[0.55, 0.85, 1.0, 0.9, 0.65, 0.45].map((ratio, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    transform: `scaleY(${
+                      agent.voiceState === "listening"
+                        ? (0.35 + agent.micLevel * ratio * 1.15).toFixed(2)
+                        : agent.voiceState === "speaking"
+                        ? (0.45 + ratio * 0.75).toFixed(2)
+                        : 0.25
+                    })`,
+                  }}
+                />
+              ))}
+            </div>
 
             <p className="gpt-live-transcript">
               {agent.liveTranscript ||

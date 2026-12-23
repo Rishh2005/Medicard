@@ -588,11 +588,12 @@ h3 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .panel {
   padding: 22px;
+  min-width: 0;
 }
 
 .full-span-panel {
@@ -1746,7 +1747,7 @@ select.ws-select {
 }
 
 .login-card {
-  width: min(100%, 440px);
+  width: min(100%, 490px);
   display: grid;
   gap: 14px;
 }
@@ -2267,21 +2268,12 @@ a.emergency-dial-cell span {
 }
 
 @media (max-width: 720px) {
-  .sidebar { position: static; width: 62px; padding: 14px 8px; }
-  .brand > span:last-child,
-  .workspace-label,
-  .nav-link span,
-  .nav-badge,
-  .security-status { display: none; }
-  .brand { justify-content: center; padding: 0 0 18px; }
-  .nav-link { justify-content: center; padding: 0; min-height: 40px; }
-  .main-content { width: calc(100% - 62px); margin-left: 0; }
   .topbar { height: 54px; padding: 0 12px; gap: 8px; }
   .topbar-meta-text,
   .facility-header-link { display: none; }
   .topbar-lang-wrap { padding: 0 6px; min-height: 36px; }
-  .topbar-lang-select { max-width: 82px; }
-  .content-wrap { padding: 20px 14px; }
+  .topbar-lang-select { max-width: 96px; }
+  .content-wrap { padding: 18px 14px 96px; }
   .traveler-controls-grid { grid-template-columns: 1fr; }
   .emergency-dial-cell { min-height: 64px; }
   .phrase-item .secondary-button,
@@ -3338,6 +3330,7 @@ body[data-portal="hospital"],
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
+  align-items: stretch;
 }
 
 .snapshot-item {
@@ -3348,6 +3341,8 @@ body[data-portal="hospital"],
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
+  height: 100%;
+  min-width: 0;
 }
 
 .snapshot-item svg {
@@ -3373,6 +3368,7 @@ body[data-portal="hospital"],
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
 }
 
 .patient-action-tile {
@@ -3386,6 +3382,8 @@ body[data-portal="hospital"],
   border: 1px solid var(--border-hairline);
   color: var(--text-primary);
   text-decoration: none;
+  height: 100%;
+  min-width: 0;
   transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
 }
 
@@ -5492,11 +5490,17 @@ body[data-portal="hospital"],
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
 }
 
 .chart-card {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
   gap: 14px;
+  min-width: 0;
+  overflow: hidden;
+  height: 100%;
 }
 
 .chart-head {
@@ -5521,11 +5525,14 @@ body[data-portal="hospital"],
   font-size: 20px;
   font-weight: 700;
   color: #38bdf8;
+  flex-shrink: 0;
 }
 
 .chart-wrap {
   width: 100%;
+  min-width: 0;
   min-height: 200px;
+  overflow: hidden;
 }
 
 .readiness-bars {
@@ -5586,45 +5593,66 @@ body[data-portal="hospital"],
   flex-wrap: wrap;
 }
 
-.health-card-stage {
+.health-card-dual-grid {
   display: grid;
-  justify-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
-  perspective: 1200px;
-}
-
-.health-card-wallet {
-  position: relative;
-  width: min(500px, 100%);
-  min-height: 360px;
-  transform-style: preserve-3d;
-  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.health-card-wallet.is-flipped {
-  transform: rotateY(180deg);
+  align-items: stretch;
 }
 
 .health-card-face {
-  position: absolute;
-  inset: 0;
-  backface-visibility: hidden;
+  position: relative;
   border-radius: 22px;
-  padding: 22px;
-  display: grid;
-  gap: 14px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
   border: 1px solid rgba(56, 189, 248, 0.42);
   background:
     radial-gradient(circle at 85% 12%, rgba(56, 189, 248, 0.25), transparent 46%),
     linear-gradient(145deg, #0c172a 0%, #070b14 60%, #03060c 100%);
-  box-shadow: 0 26px 60px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55);
 }
 
-.health-card-back {
-  transform: rotateY(180deg);
-  justify-items: center;
-  align-content: center;
+.health-card-qr-panel {
+  align-items: center;
   text-align: center;
+}
+
+.health-card-qr-panel.is-enlarged {
+  width: min(460px, 95vw);
+}
+
+.hc-qr-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #38bdf8;
+}
+
+.hc-qr-title-group strong {
+  color: #f8fafc;
+}
+
+.hc-fullscreen-box {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.hc-fullscreen-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 18px;
+  font-size: 13.5px;
+  color: #cbd5e1;
+}
+
+.hc-fullscreen-summary b {
+  color: #7dd3fc;
 }
 
 .hc-top-row {
@@ -5795,9 +5823,13 @@ body[data-portal="hospital"],
 }
 
 .health-card-qr-wrap {
-  padding: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
   border-radius: 16px;
   background: #ffffff;
+  max-width: 100%;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
@@ -6020,7 +6052,14 @@ body[data-portal="hospital"],
    ============================================================ */
 @media (max-width: 900px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    display: block;
+  }
+
+  .main-content,
+  [dir="rtl"] .main-content {
+    width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
   }
 
   .mobile-menu-btn,
@@ -6064,6 +6103,7 @@ body[data-portal="hospital"],
 
   .streak-quick-controls,
   .home-charts-grid,
+  .health-card-dual-grid,
   .hc-tip-grid,
   .profile-legal-grid {
     grid-template-columns: 1fr;
@@ -6113,10 +6153,6 @@ body[data-portal="hospital"],
   .voice-popup-panel {
     bottom: 78px !important;
   }
-
-  .health-card-wallet {
-    min-height: 390px;
-  }
 }
 
 @media (max-width: 520px) {
@@ -6151,26 +6187,129 @@ body[data-portal="hospital"],
     display: block !important;
     padding: 0 !important;
     margin: 0 !important;
+    width: 100% !important;
   }
 
-  .health-card-wallet {
-    transform: none !important;
-    display: grid !important;
+  .health-card-dual-grid {
+    grid-template-columns: 1fr !important;
     gap: 20px !important;
-    width: 100% !important;
     max-width: 520px !important;
     margin: 0 auto !important;
   }
 
   .health-card-face {
-    position: relative !important;
-    transform: none !important;
-    backface-visibility: visible !important;
     break-inside: avoid;
     box-shadow: none !important;
     border: 2px solid #0284c7 !important;
   }
 }
+
+/* ============================================================
+   Quick Demo Care Login Box & Live Voice Equalizer Bars
+   ============================================================ */
+.demo-care-box {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(14, 165, 233, 0.08);
+  display: grid;
+  gap: 8px;
+}
+
+.demo-care-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.demo-care-note {
+  margin: 0;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.demo-care-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.demo-care-creds {
+  display: grid;
+  gap: 3px;
+  font-size: 11.5px;
+  color: #94a3b8;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.demo-care-creds b {
+  color: #e2e8f0;
+}
+
+.demo-care-creds span {
+  color: #bae6fd;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.voice-live-bars {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+}
+
+.voice-live-bars span {
+  width: 4px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.35);
+  transform-origin: center;
+  transition: transform 90ms ease-out, background 150ms ease;
+}
+
+.voice-live-bars.state-listening span {
+  background: #38bdf8;
+}
+
+.voice-live-bars.state-speaking span {
+  background: #7dd3fc;
+  animation: eq-bounce 0.65s infinite alternate ease-in-out;
+}
+
+.voice-live-bars.state-speaking span:nth-child(2n) {
+  animation-delay: 0.18s;
+}
+
+.voice-live-bars.state-thinking span {
+  background: #0ea5e9;
+  animation: eq-bounce 0.9s infinite alternate ease-in-out;
+}
+
+.voice-live-bars.lg {
+  height: 32px;
+  gap: 7px;
+}
+
+.voice-live-bars.lg span {
+  width: 6px;
+  height: 26px;
+}
+
+@keyframes eq-bounce {
+  from {
+    transform: scaleY(0.32);
+  }
+  to {
+    transform: scaleY(1.05);
+  }
+}
+
 
 
 

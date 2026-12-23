@@ -133,20 +133,26 @@ export function VoiceAgentPopup() {
             <button
               type="button"
               className={`voice-orb-btn state-${agent.voiceState}`}
+              style={
+                agent.voiceState === "listening" && agent.micLevel > 0.05
+                  ? { transform: `scale(${(1 + agent.micLevel * 0.14).toFixed(3)})` }
+                  : undefined
+              }
               onClick={() => {
                 if (agent.voiceState === "listening") {
-                  agent.stopListening();
+                  agent.stopListening(false);
                 } else if (agent.voiceState === "speaking") {
                   agent.stopSpeaking();
+                  agent.startListening();
                 } else {
                   agent.startLiveCall();
                 }
               }}
               aria-label={
                 agent.voiceState === "listening"
-                  ? "Stop listening"
+                  ? "Send what I said"
                   : agent.voiceState === "speaking"
-                  ? "Stop speaking"
+                  ? "Interrupt and talk"
                   : "Tap to talk live"
               }
             >
@@ -159,6 +165,23 @@ export function VoiceAgentPopup() {
               )}
             </button>
 
+            <div className={`voice-live-bars state-${agent.voiceState}`} aria-hidden="true">
+              {[0.55, 0.9, 1.0, 0.75, 0.45].map((ratio, idx) => (
+                <span
+                  key={idx}
+                  style={{
+                    transform: `scaleY(${
+                      agent.voiceState === "listening"
+                        ? (0.35 + agent.micLevel * ratio * 1.1).toFixed(2)
+                        : agent.voiceState === "speaking"
+                        ? (0.45 + ratio * 0.75).toFixed(2)
+                        : 0.25
+                    })`,
+                  }}
+                />
+              ))}
+            </div>
+
             <div className="voice-orb-caption">
               {agent.liveTranscript
                 ? `“${agent.liveTranscript}”`
@@ -167,7 +190,7 @@ export function VoiceAgentPopup() {
                 : agent.voiceState === "thinking"
                 ? "Understanding & taking action…"
                 : agent.voiceState === "speaking"
-                ? "Tap orb anytime to interrupt"
+                ? "Tap orb anytime to interrupt & talk"
                 : "Tap orb to talk live hands-free"}
             </div>
 
@@ -328,7 +351,9 @@ export function VoiceAgentPopup() {
               type="button"
               className={`popup-mic-icon ${agent.voiceState === "listening" ? "listening" : ""}`}
               onClick={() =>
-                agent.voiceState === "listening" ? agent.stopListening() : agent.startListening()
+                agent.voiceState === "listening"
+                  ? agent.stopListening(false)
+                  : agent.startListening()
               }
               aria-label="Speak command"
             >

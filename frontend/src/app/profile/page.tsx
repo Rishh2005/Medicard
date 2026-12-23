@@ -1018,8 +1018,9 @@ export default function ProfilePage() {
                 title: "Delete your MediCard account?",
                 description:
                   "This permanently removes your profile, health survey, saved chat history, and offline device copies. This action cannot be undone.",
+                details: [],
                 confirmLabel: "Yes, Delete Account",
-                tone: "danger",
+                destructive: true,
                 onConfirm: async () => {
                   await deleteAccount();
                 },

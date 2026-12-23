@@ -181,9 +181,12 @@ export function AuthPortal({
         previewCode: res.previewCode,
         expiresAt: Date.now() + res.expiresInSeconds * 1000,
       });
+      if (res.delivery === "preview" && res.previewCode) {
+        setVerificationCode(res.previewCode);
+      }
       setCodeFeedback(
         res.delivery === "preview"
-          ? "Verification code generated for preview. Enter the 6-digit code below to verify."
+          ? "Preview verification code generated and filled below. Click Verify to confirm."
           : res.message
       );
     } catch (reason) {
@@ -220,6 +223,40 @@ export function AuthPortal({
     } finally {
       setOtpChecking(false);
     }
+  }
+
+  async function handleDemoCareLogin(targetType: "doctor" | "hospital") {
+    const demoEmail = targetType === "doctor" ? "doctor@medicard.in" : "hospital@medicard.in";
+    const demoPass = targetType === "doctor" ? "Doctor@1234" : "Hospital@1234";
+    setCareTeamType(targetType);
+    setPurpose("care_team");
+    setAuthMode("signin");
+    setUsername(demoEmail);
+    setPassword(demoPass);
+    setBusy(true);
+    setFormError("");
+    try {
+      const { accessToken, user } = await signInAccount(demoEmail, demoPass, targetType);
+      onAccountSuccess(accessToken, user);
+    } catch (reason) {
+      setFormError(
+        reason instanceof Error ? reason.message : "Unable to sign in with preview account."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function applyDemoHospitalSignupPreset() {
+    setFormError("");
+    if (!fullName.trim()) setFullName("City Care Super Specialty Hospital");
+    if (!licenseNumber.trim()) setLicenseNumber("NABH-DEMO-90421");
+    if (!city.trim()) setCity("Mumbai");
+    if (!phone.trim()) setPhone("+91 22 4000 1080");
+    if (!username.trim()) setUsername("intake@citycarehospital.in");
+    setVerificationCode("MC-HOSP-DEMO26");
+    setCodeVerifiedMethod("env_master");
+    setCodeFeedback("Demo hospital verification code MC-HOSP-DEMO26 applied.");
   }
 
   async function handleSignIn(event: FormEvent) {
@@ -663,6 +700,44 @@ export function AuthPortal({
                     {busy ? t.auth.verifying : `${t.auth.signInSubmit} · ${portalName}`}
                     <ArrowUpRight size={15} />
                   </button>
+
+                  {purpose === "care_team" && (
+                    <div className="demo-care-box">
+                      <div className="demo-care-head">
+                        <ShieldCheck size={14} aria-hidden="true" />
+                        <span>Quick Preview Access</span>
+                      </div>
+                      <p className="demo-care-note">
+                        Try the Care Team dashboards directly with one click or the credentials below:
+                      </p>
+                      <div className="demo-care-actions">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busy}
+                          onClick={() => void handleDemoCareLogin("doctor")}
+                        >
+                          <Stethoscope size={14} aria-hidden="true" /> Demo Doctor
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busy}
+                          onClick={() => void handleDemoCareLogin("hospital")}
+                        >
+                          <Building2 size={14} aria-hidden="true" /> Demo Hospital
+                        </button>
+                      </div>
+                      <div className="demo-care-creds">
+                        <div>
+                          <b>Doctor:</b> <span>doctor@medicard.in</span> / <span>Doctor@1234</span>
+                        </div>
+                        <div>
+                          <b>Hospital:</b> <span>hospital@medicard.in</span> / <span>Hospital@1234</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </form>
               ) : (
                 <form className="login-form" onSubmit={handleSignUpStep1}>
@@ -813,6 +888,13 @@ export function AuthPortal({
                             : secondsLeft > 0
                             ? `Resend code (${formattedTimer})`
                             : "Send verification code"}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={applyDemoHospitalSignupPreset}
+                        >
+                          Use Demo Code (MC-HOSP-DEMO26)
                         </button>
                       </div>
 
