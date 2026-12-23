@@ -651,6 +651,30 @@ export function useVoiceAgent() {
           content: m.text,
         }));
 
+        let userCoords: { lat: number; lng: number } | undefined;
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.geolocation &&
+          /\b(hospitals?|clinics?|pharmac(?:y|ies)|near\s*me|nearby|closest)\b/i.test(text)
+        ) {
+          try {
+            const perm = navigator.permissions
+              ? await navigator.permissions.query({ name: "geolocation" })
+              : null;
+            if (perm?.state === "granted") {
+              userCoords = await new Promise<{ lat: number; lng: number } | undefined>((resolve) => {
+                navigator.geolocation.getCurrentPosition(
+                  (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                  () => resolve(undefined),
+                  { enableHighAccuracy: false, timeout: 1500, maximumAge: 120_000 }
+                );
+              });
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         const res = await fetch("/api/ai/agent", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -662,6 +686,7 @@ export function useVoiceAgent() {
             targetLang: activeTarget,
             preferredLanguage,
             health: userProfile?.healthSurvey,
+            userCoords,
             history,
           }),
           signal: controller.signal,

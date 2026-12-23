@@ -239,7 +239,7 @@ const ROUTE_SPECS: Array<{
   {
     path: "/care-network",
     label: "Find Hospitals",
-    keywords: ["nearby hospital", "find hospital", "find clinic", "care network", "hospital map", "pharmacy", "pharmacies", "nearest hospital", "clinic map", "hospitals near"],
+    keywords: ["care network", "hospital map", "clinic map", "open map"],
   },
   {
     path: "/scheduling",
@@ -533,10 +533,11 @@ export function buildSafeActionAllowlistCheck(
       "/patients",
       "/clinical",
     ]);
+    const basePath = action.path.split("?")[0] || action.path;
     const ok =
       portal === "patient"
-        ? allowedPatientPaths.has(action.path)
-        : allowedStaffPaths.has(action.path);
+        ? allowedPatientPaths.has(basePath)
+        : allowedStaffPaths.has(basePath);
     return ok ? action : null;
   }
   if (action.type === "set_language") {

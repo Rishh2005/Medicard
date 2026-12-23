@@ -294,12 +294,36 @@ export function runLocalVoiceBrain(input: {
     }
   }
 
+  // Hospital / clinic / pharmacy search: online queries go to real OpenStreetMap lookup on server; offline opens map cleanly
+  if (/\b(hospitals?|clinics?|pharmac(?:y|ies)|medical cent(?:er|re)s?)\b/i.test(lower)) {
+    const isMapNavOnly = /\b(open|go to|show|launch)\s+(?:the\s+)?(?:care network|hospital map|clinic map|map)\b/i.test(lower);
+    if (isMapNavOnly) {
+      return {
+        matched: true,
+        reply: "Opening **Find Hospitals** map.",
+        spokenReply: "Opening the Care Network Map.",
+        actions: [{ type: "navigate", path: "/care-network", label: "Opened Care Network Map" }],
+      };
+    }
+    if (input.offlineOnly) {
+      return {
+        matched: true,
+        reply:
+          "You are currently **offline**, so I cannot fetch live nearby hospital listings right now. I am opening the **Care Network Map**—once connected, type your city or tap GPS to see real nearby hospitals.",
+        spokenReply:
+          "You are offline right now. Opening the hospital map so you can search when connected.",
+        actions: [{ type: "navigate", path: "/care-network", label: "Open Hospital Map" }],
+      };
+    }
+    return { matched: false, reply: "", spokenReply: "", actions: [] };
+  }
+
   // Navigation (instant & role-checked!)
   if (/\b(open|go to|show|take me|find)\b/i.test(lower)) {
     const navTable: Array<{ path: string; label: string; staffOnly?: boolean; words: string[] }> = [
       { path: "/health-card", label: "QR Health Card", words: ["qr", "health card", "my card", "hospital card", "show card"] },
       { path: "/travel-kit", label: "Emergency Card", words: ["emergency", "travel kit", "phrasebook", "offline card"] },
-      { path: "/care-network", label: "Find Hospitals", words: ["hospital", "clinic", "pharmacy", "pharmacies", "map"] },
+      { path: "/care-network", label: "Find Hospitals", words: ["care network", "map"] },
       { path: "/scheduling", label: "Appointments", words: ["appointment", "schedule", "calendar", "booking"] },
       { path: "/patients", label: "Patients", staffOnly: true, words: ["patient list", "patients", "directory"] },
       { path: "/clinical", label: "Medical Records", staffOnly: true, words: ["medical record", "records", "check-in"] },

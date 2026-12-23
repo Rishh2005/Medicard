@@ -28,6 +28,10 @@ import {
   lookupOfflinePhrase,
   runDeterministicAgent,
 } from "@/lib/server/voiceAgent";
+import {
+  findNearbyCareFacilities,
+  parseHospitalSearchIntent,
+} from "@/lib/server/careNetworkLookup";
 
 export const dynamic = "force-dynamic";
 
@@ -69,6 +73,7 @@ export async function POST(request: NextRequest) {
     targetLang?: string;
     preferredLanguage?: string;
     health?: HealthSnapshotInput;
+    userCoords?: { lat?: number; lng?: number };
     history?: ChatHistoryTurn[];
   };
   try {
@@ -208,6 +213,110 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Case C0: Real geospatial lookup for hospital/clinic/pharmacy queries (NEVER let LLM fabricate facilities!)
+  const hospitalIntent = parseHospitalSearchIntent(rawMessage);
+  if (hospitalIntent.isHospitalQuery) {
+    const rawLat = body.userCoords?.lat;
+    const rawLng = body.userCoords?.lng;
+    const hasValidCoords =
+      typeof rawLat === "number" &&
+      typeof rawLng === "number" &&
+      Number.isFinite(rawLat) &&
+      Number.isFinite(rawLng) &&
+      Math.abs(rawLat) <= 90 &&
+      Math.abs(rawLng) <= 180;
+
+    if (!hospitalIntent.locationQuery && !hasValidCoords) {
+      const mapPath = `/care-network?autolocate=1&type=${hospitalIntent.category}`;
+      const reply =
+        "To make sure you only see real, verified hospitals, I never guess or invent facility names or phone numbers. I am opening the **Care Network Map** now—tap **GPS** or write any city, neighborhood, or pincode in the search box to see nearby hospitals directly on the map.";
+      return NextResponse.json(
+        {
+          reply,
+          spokenReply:
+            "Opening the Care Network Map now. Tap GPS or write your city or area name to see real nearby hospitals on the map.",
+          speakLang: preferredLang,
+          actions: [
+            {
+              type: "navigate",
+              path: mapPath,
+              label: "Open Care Network Map",
+            },
+          ],
+          provider: "openstreetmap_locator",
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const lookup = await findNearbyCareFacilities({
+      query: hospitalIntent.locationQuery || undefined,
+      lat: hasValidCoords ? rawLat : undefined,
+      lng: hasValidCoords ? rawLng : undefined,
+      category: hospitalIntent.category,
+      radiusKm: hospitalIntent.radiusKm,
+      limit: 6,
+    });
+
+    const queryParam = hospitalIntent.locationQuery
+      ? `q=${encodeURIComponent(hospitalIntent.locationQuery)}&type=${hospitalIntent.category}`
+      : `autolocate=1&type=${hospitalIntent.category}`;
+    const mapPath = `/care-network?${queryParam}`;
+
+    if (lookup.facilities.length === 0) {
+      const reply =
+        (lookup.notice ||
+          `I could not find verified OpenStreetMap listings within ${lookup.radiusKm} km right now.`) +
+        " Opening the **Care Network Map** so you can write another nearby area or adjust the search radius.";
+      return NextResponse.json(
+        {
+          reply,
+          spokenReply:
+            "Opening the Care Network Map so you can type a nearby area or widen the search radius.",
+          speakLang: preferredLang,
+          actions: [{ type: "navigate", path: mapPath, label: "Open Care Network Map" }],
+          provider: "openstreetmap_locator",
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const lines = lookup.facilities.map((f, idx) => {
+      const phonePart = f.phone ? ` · Phone: ${f.phone}` : "";
+      return `${idx + 1}. **${f.name}** (${f.distanceKm} km) — ${f.address}${phonePart}`;
+    });
+
+    const reply = [
+      `Here are real verified ${hospitalIntent.category === "pharmacy" ? "pharmacies" : hospitalIntent.category === "clinic" ? "clinics" : "hospitals"} near **${lookup.resolvedAreaLabel}** (within ${lookup.radiusKm} km, via OpenStreetMap):`,
+      "",
+      ...lines,
+      "",
+      "I am also opening these on the **Care Network Map** where you can get directions, call directly, or schedule a visit.",
+    ].join("\n");
+
+    const topSpoken = lookup.facilities
+      .slice(0, 3)
+      .map((f) => `${f.name}, ${f.distanceKm} kilometers away`)
+      .join("; ");
+
+    return NextResponse.json(
+      {
+        reply,
+        spokenReply: `Found ${lookup.facilities.length} real facilities near ${lookup.resolvedAreaLabel}, including ${topSpoken}. Opening them on the map now.`,
+        speakLang: preferredLang,
+        actions: [
+          {
+            type: "navigate",
+            path: mapPath,
+            label: `Show ${lookup.facilities.length} on Care Network Map`,
+          },
+        ],
+        provider: "openstreetmap_locator",
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   // Case C: Instant deterministic in-app automation (navigation, language, health summary, refund, ticket, emergency)
   const det = runDeterministicAgent({
     message: rawMessage,
@@ -253,6 +362,7 @@ export async function POST(request: NextRequest) {
     SYSTEM_PROMPT_POLICY,
     roleNote,
     `Respond in ${langName}.`,
+    "NEVER invent, guess, or fabricate hospital names, clinic addresses, distances, or phone numbers. If the user wants nearby hospitals, tell them to open Find Hospitals (/care-network) and enter their city or tap GPS.",
     "You can also briefly mention that the user can ask you to open any page (Emergency Card, Find Hospitals, Appointments, My Health, or Patients for staff), translate into any of 22 Indian languages, or read their health summary aloud.",
   ].join("\n\n");
 

@@ -2,13 +2,14 @@
 
 import { ArrowUpRight, Layers, MapPin } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { CareNetworkMapPanel } from "@/components/CareNetworkMapPanel";
 import { useMediCard } from "@/components/MediCardProvider";
 
-export default function CareNetworkPage() {
+function CareNetworkContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const {
     mapsApiKey,
     firebaseUser,
@@ -20,6 +21,14 @@ export default function CareNetworkPage() {
   } = useMediCard();
   const [savingWorkflow, setSavingWorkflow] = useState(false);
   const [savedNotice, setSavedNotice] = useState("");
+
+  const initialQuery = searchParams.get("q") || "";
+  const rawType = (searchParams.get("type") || "hospital").toLowerCase();
+  const initialCategory =
+    rawType === "clinic" || rawType === "pharmacy" || rawType === "rehab"
+      ? rawType
+      : "hospital";
+  const autoLocate = searchParams.get("autolocate") === "1";
 
   async function handleSaveFacilityWorkflow() {
     if (!selectedFacility || !firebaseUser) return;
@@ -54,7 +63,7 @@ export default function CareNetworkPage() {
           <p className="eyebrow">Care network</p>
           <h1>Care Network Map</h1>
           <p className="muted">
-            Discover clinics, hospitals, pharmacies, and rehabilitation centers, estimate driving routes, and attach facilities to scheduling or workflows.
+            Discover real hospitals, clinics, pharmacies, and rehabilitation centers by typing any location or using GPS, estimate driving routes, and attach facilities to scheduling or workflows.
           </p>
         </div>
         {selectedFacility && (
@@ -105,6 +114,9 @@ export default function CareNetworkPage() {
 
       <CareNetworkMapPanel
         mapsApiKey={mapsApiKey}
+        initialQuery={initialQuery}
+        initialCategory={initialCategory}
+        autoLocate={autoLocate}
         onAttachFacility={(facility) => {
           setSelectedFacility(facility);
           setSavedNotice("");
@@ -115,5 +127,19 @@ export default function CareNetworkPage() {
         }}
       />
     </div>
+  );
+}
+
+export default function CareNetworkPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="panel">
+          <p className="muted">Loading interactive Care Network Map…</p>
+        </div>
+      }
+    >
+      <CareNetworkContent />
+    </Suspense>
   );
 }
