@@ -28,6 +28,10 @@ import {
 } from "@/lib/api";
 import {
   CareWorkflowRecord,
+  checkGoogleRedirectResult,
+  clearWorkspaceTokenCache,
+  connectGoogleWorkspace,
+  consumePendingGoogleAccountType,
   createCareWorkflow,
   createWorkspaceLink,
   db,
@@ -632,19 +636,183 @@ export function MediCardProvider({
     [userProfile, accountUser, firebaseUser, setPreferredLanguage]
   );
 
+  const accountTypeRef = useRef<AccountPortalType>("patient");
+  accountTypeRef.current = userProfile?.accountType || accountUser?.accountType || "patient";
+
+  const formatGoogleAuthError = useCallback((err: unknown): string => {
+    const code = (err as { code?: string } | null)?.code || "";
+    const rawMessage = err instanceof Error ? err.message : String(err || "");
+    const host = typeof window !== "undefined" ? window.location.hostname : "this domain";
+
+    if (code === "auth/unauthorized-domain" || rawMessage.includes("auth/unauthorized-domain")) {
+      return `Google sign-in is not authorized for "${host}". Add "${host}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+    }
+    if (code === "auth/popup-blocked" || rawMessage.includes("auth/popup-blocked")) {
+      return "Pop-up sign-in was blocked by your browser. Allow pop-ups for this site or open MediCard in a new tab and try again.";
+    }
+    if (
+      code === "auth/popup-closed-by-user" ||
+      code === "auth/cancelled-popup-request" ||
+      rawMessage.includes("auth/popup-closed-by-user")
+    ) {
+      return "Google sign-in window was closed before completing sign-in. Please try again.";
+    }
+    if (code === "auth/operation-not-allowed" || rawMessage.includes("auth/operation-not-allowed")) {
+      return "Google sign-in is not enabled in Firebase Authentication for this project.";
+    }
+    if (code === "auth/account-exists-with-different-credential") {
+      return "An account already exists for this email using email and password. Please sign in with your password instead.";
+    }
+    if (code === "auth/network-request-failed") {
+      return "Network error while contacting Google sign-in. Please check your connection and try again.";
+    }
+    if (
+      rawMessage.includes("Missing or insufficient permissions") ||
+      rawMessage.includes("Google Workspace permission was not granted") ||
+      rawMessage.includes("access_denied")
+    ) {
+      return rawMessage;
+    }
+    return rawMessage || "Google sign-in could not be completed. Please try again.";
+  }, []);
+
+  const exchangeFirebaseToken = useCallback(
+    async (
+      idToken: string,
+      selectedType?: AccountPortalType,
+      userSummary?: { email?: string | null; uid: string; displayName?: string | null }
+    ): Promise<string | null> => {
+      try {
+        const exchangeRes = await fetch("/api/v1/auth/firebase", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            idToken,
+            ...(selectedType && selectedType !== "hospital" ? { accountType: selectedType } : {}),
+          }),
+          cache: "no-store",
+        });
+        if (!exchangeRes.ok) return null;
+        const tokenData = (await exchangeRes.json()) as {
+          access_token?: string;
+          accountType?: AccountPortalType;
+          scopes?: string[];
+        };
+        if (tokenData.access_token) {
+          setClinicalToken(tokenData.access_token);
+          if (userSummary) {
+            const effectiveType = tokenData.accountType || selectedType || "patient";
+            const summary: AuthAccountSummary = {
+              username: userSummary.email || userSummary.uid,
+              displayName: userSummary.displayName || userSummary.email || "User",
+              role:
+                effectiveType === "patient"
+                  ? "patient"
+                  : effectiveType === "hospital"
+                  ? "hospital"
+                  : "doctor",
+              accountType: effectiveType,
+              scopes: tokenData.scopes || (effectiveType === "patient" ? ["records:read"] : []),
+            };
+            saveLocalSession(tokenData.access_token, summary);
+          }
+          return tokenData.access_token;
+        }
+      } catch {
+        // Offline or temporary network issue: Firebase session stays valid
+      }
+      return null;
+    },
+    []
+  );
+
   useEffect(() => {
+    let active = true;
+
+    void checkGoogleRedirectResult()
+      .then(async (redirectRes) => {
+        if (!active || !redirectRes) return;
+        const pendingType = consumePendingGoogleAccountType() || accountTypeRef.current || "patient";
+        setFirebaseUser(redirectRes.user);
+        setWorkspaceToken(redirectRes.accessToken);
+        setNeedsAuth(false);
+        setIsCheckingAuth(false);
+        setAccountUser((prev) =>
+          prev || {
+            username: redirectRes.user.email || redirectRes.user.uid,
+            displayName: redirectRes.user.displayName || redirectRes.user.email || "User",
+            role:
+              pendingType === "patient"
+                ? "patient"
+                : pendingType === "hospital"
+                ? "hospital"
+                : "doctor",
+            accountType: pendingType,
+            scopes: pendingType === "patient" ? ["records:read"] : [],
+          }
+        );
+        await exchangeFirebaseToken(redirectRes.idToken, pendingType, redirectRes.user);
+        if (redirectRes.user.emailVerified) {
+          await ensureUserProfile(redirectRes.user, pendingType);
+          await loadFirestoreData(redirectRes.user.uid);
+          const fbProfile = await getUserProfile(redirectRes.user.uid);
+          applyLoadedProfile(fbProfile ?? { accountType: pendingType });
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error("Google redirect sign-in failed:", err);
+        setAuthNotice(formatGoogleAuthError(err));
+        setIsCheckingAuth(false);
+      });
+
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
+        if (!active) return;
+        const pendingType = consumePendingGoogleAccountType();
+        const fallbackType = pendingType || accountTypeRef.current || "patient";
         setFirebaseUser(signedInUser);
         setWorkspaceToken(accessToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
+        setAccountUser((prev) =>
+          prev || {
+            username: signedInUser.email || signedInUser.uid,
+            displayName: signedInUser.displayName || signedInUser.email || "User",
+            role:
+              fallbackType === "patient"
+                ? "patient"
+                : fallbackType === "hospital"
+                ? "hospital"
+                : "doctor",
+            accountType: fallbackType,
+            scopes: fallbackType === "patient" ? ["records:read"] : [],
+          }
+        );
+        if (!clinicalTokenRef.current) {
+          void signedInUser
+            .getIdToken()
+            .then((idToken) => exchangeFirebaseToken(idToken, fallbackType, signedInUser))
+            .catch(() => undefined);
+        }
         if (signedInUser.emailVerified) {
-          void ensureUserProfile(signedInUser)
+          void ensureUserProfile(signedInUser, pendingType || undefined)
             .then(async () => {
               await loadFirestoreData(signedInUser.uid);
               const fbProfile = await getUserProfile(signedInUser.uid);
               applyLoadedProfile(fbProfile);
+              if (fbProfile?.accountType) {
+                setAccountUser((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        displayName: fbProfile.displayName || prev.displayName,
+                        accountType: fbProfile.accountType,
+                        profile: fbProfile,
+                      }
+                    : prev
+                );
+              }
             })
             .catch((reason) => {
               setGlobalError(reason instanceof Error ? reason.message : "Failed to sync profile.");
@@ -652,6 +820,7 @@ export function MediCardProvider({
         }
       },
       () => {
+        if (!active) return;
         setFirebaseUser(null);
         setWorkspaceToken(null);
         const hasSavedSession = Boolean(clinicalTokenRef.current || readLocalSession());
@@ -659,27 +828,11 @@ export function MediCardProvider({
         setIsCheckingAuth(false);
       }
     );
-    return unsubscribe;
-  }, [loadFirestoreData, applyLoadedProfile]);
-
-  const exchangeFirebaseToken = useCallback(
-    async (idToken: string, selectedType?: AccountPortalType) => {
-      const exchangeRes = await fetch("/api/v1/auth/firebase", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idToken,
-          ...(selectedType && selectedType !== "hospital" ? { accountType: selectedType } : {}),
-        }),
-        cache: "no-store",
-      });
-      if (exchangeRes.ok) {
-        const tokenData = (await exchangeRes.json()) as { access_token?: string };
-        if (tokenData.access_token) setClinicalToken(tokenData.access_token);
-      }
-    },
-    []
-  );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [loadFirestoreData, applyLoadedProfile, exchangeFirebaseToken, formatGoogleAuthError]);
 
   const handleGoogleLogin = useCallback(
     async (selectedType: AccountPortalType = "patient") => {
@@ -687,7 +840,7 @@ export function MediCardProvider({
       setAuthNotice(null);
       setGlobalError("");
       try {
-        const res = await googleSignIn();
+        const res = await googleSignIn(selectedType);
         if (!res) return;
         setFirebaseUser(res.user);
         setAccountUser({
@@ -709,7 +862,7 @@ export function MediCardProvider({
         setWorkspaceToken(res.accessToken);
         setNeedsAuth(false);
 
-        await exchangeFirebaseToken(res.idToken, selectedType);
+        await exchangeFirebaseToken(res.idToken, selectedType, res.user);
 
         if (res.user.emailVerified) {
           await ensureUserProfile(res.user, selectedType);
@@ -720,17 +873,30 @@ export function MediCardProvider({
         }
       } catch (err) {
         console.error("Google sign-in failed:", err);
-        const message =
-          err instanceof Error && err.message.includes("Missing or insufficient permissions")
-            ? err.message
-            : "Sign-in was cancelled or blocked. Please allow pop-ups and try again.";
-        setAuthNotice(message);
+        setAuthNotice(formatGoogleAuthError(err));
       } finally {
         setIsSigningIn(false);
       }
     },
-    [exchangeFirebaseToken, loadFirestoreData, applyLoadedProfile]
+    [exchangeFirebaseToken, formatGoogleAuthError, loadFirestoreData, applyLoadedProfile]
   );
+
+  const handleConnectWorkspace = useCallback(async () => {
+    setGlobalError("");
+    try {
+      const res = await connectGoogleWorkspace();
+      if (!res) return;
+      setFirebaseUser(res.user);
+      setWorkspaceToken(res.accessToken);
+      if (!clinicalTokenRef.current) {
+        await exchangeFirebaseToken(res.idToken, accountTypeRef.current, res.user);
+      }
+    } catch (err) {
+      const message = formatGoogleAuthError(err);
+      setGlobalError(message);
+      throw new Error(message);
+    }
+  }, [exchangeFirebaseToken, formatGoogleAuthError]);
 
   function handleAccountSuccess(token: string, user: AuthAccountSummary) {
     const initialProfile = user.profile ?? { accountType: user.accountType || "patient" };
@@ -768,9 +934,9 @@ export function MediCardProvider({
   }
 
   const handleWorkspaceAuthExpired = useCallback(() => {
-    setAuthNotice("Your Google Workspace session expired. Sign in again to refresh access.");
+    clearWorkspaceTokenCache();
     setWorkspaceToken(null);
-    setNeedsAuth(true);
+    setGlobalError("Your Google Workspace session expired. Click 'Connect Google Workspace' to reconnect.");
   }, []);
 
   const workspaceFetch = useCallback(
@@ -786,7 +952,7 @@ export function MediCardProvider({
       const res = await fetch(url, { ...init, headers, cache: "no-store" });
       if (res.status === 401) {
         handleWorkspaceAuthExpired();
-        throw new Error("Google Workspace session expired. Please sign in again.");
+        throw new Error("Google Workspace session expired. Please reconnect Google Workspace.");
       }
       const data = (await res.json()) as T & { detail?: string; error?: string };
       if (!res.ok) {
@@ -1104,7 +1270,7 @@ export function MediCardProvider({
     requestConfirm: setConfirmRequest,
     workspaceFetch,
     handleWorkspaceAuthExpired,
-    reconnectGoogle: () => handleGoogleLogin(accountType),
+    reconnectGoogle: handleConnectWorkspace,
     signOut,
     deleteAccount,
   };

@@ -4,11 +4,13 @@ import { getApp, getApps, initializeApp } from "firebase/app";
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   updateProfile,
   User,
 } from "firebase/auth";
@@ -81,17 +83,95 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
-const googleProvider = new GoogleAuthProvider();
-for (const scope of WORKSPACE_SCOPES) {
-  googleProvider.addScope(scope);
-}
-googleProvider.setCustomParameters({
-  include_granted_scopes: "true",
+// Basic identity provider (email & profile only) so sign-up/sign-in is never blocked
+// by restricted Google Workspace OAuth scopes on unverified or deployed origins.
+const googleBasicProvider = new GoogleAuthProvider();
+googleBasicProvider.setCustomParameters({
+  prompt: "select_account",
 });
+
+// Explicit Workspace elevation provider used only when the user connects Workspace features.
+function buildWorkspaceProvider(loginHint?: string | null): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  for (const scope of WORKSPACE_SCOPES) {
+    provider.addScope(scope);
+  }
+  const params: Record<string, string> = {
+    include_granted_scopes: "true",
+    prompt: "consent",
+  };
+  if (loginHint) {
+    params.login_hint = loginHint;
+  }
+  provider.setCustomParameters(params);
+  return provider;
+}
+
+const WS_TOKEN_STORAGE_KEY = "medicard:ws_token";
+const PENDING_GOOGLE_ROLE_KEY = "medicard:google_pending_role";
+const PENDING_WS_REDIRECT_KEY = "medicard:google_pending_ws";
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
+let cachedPendingGoogleRole: "doctor" | "hospital" | "patient" | null | undefined = undefined;
 let connectionTested = false;
+
+function saveWorkspaceToken(token: string | null): void {
+  cachedAccessToken = token;
+  if (typeof window === "undefined") return;
+  try {
+    if (token) {
+      window.sessionStorage.setItem(WS_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(WS_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function hydrateWorkspaceToken(): string | null {
+  if (cachedAccessToken) return cachedAccessToken;
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = window.sessionStorage.getItem(WS_TOKEN_STORAGE_KEY);
+    if (saved) {
+      cachedAccessToken = saved;
+    }
+    return cachedAccessToken;
+  } catch {
+    return null;
+  }
+}
+
+export function clearWorkspaceTokenCache(): void {
+  saveWorkspaceToken(null);
+}
+
+export function consumePendingGoogleAccountType(): "doctor" | "hospital" | "patient" | null {
+  if (cachedPendingGoogleRole !== undefined) {
+    return cachedPendingGoogleRole;
+  }
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_GOOGLE_ROLE_KEY);
+    window.sessionStorage.removeItem(PENDING_GOOGLE_ROLE_KEY);
+    cachedPendingGoogleRole =
+      raw === "doctor" || raw === "hospital" || raw === "patient" ? raw : null;
+    return cachedPendingGoogleRole;
+  } catch {
+    return null;
+  }
+}
+
+function isTopLevelWindow(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
+  }
+}
 
 export async function testConnection(): Promise<void> {
   if (typeof window === "undefined" || connectionTested) return;
@@ -161,41 +241,111 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-let isEmailAuthActive = false;
-
 export function initAuth(
   onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
 ) {
-  return onAuthStateChanged(auth, async (user: User | null) => {
+  hydrateWorkspaceToken();
+  return onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      if (cachedAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (isEmailAuthActive || user.providerData.some((p) => p.providerId === "password")) {
-        if (onAuthSuccess) onAuthSuccess(user, null);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        if (onAuthFailure) onAuthFailure();
-      }
+      if (isSigningIn) return;
+      const wsToken = hydrateWorkspaceToken();
+      if (onAuthSuccess) onAuthSuccess(user, wsToken);
     } else {
-      cachedAccessToken = null;
-      isEmailAuthActive = false;
+      saveWorkspaceToken(null);
       if (onAuthFailure) onAuthFailure();
     }
   });
 }
 
-export async function googleSignIn(): Promise<{ user: User; accessToken: string; idToken: string } | null> {
+export async function checkGoogleRedirectResult(): Promise<{
+  user: User;
+  accessToken: string | null;
+  idToken: string;
+} | null> {
+  if (typeof window === "undefined") return null;
+  const result = await getRedirectResult(auth);
+  if (!result?.user) return null;
+
+  let wsRedirectRequested = false;
+  try {
+    wsRedirectRequested = window.sessionStorage.getItem(PENDING_WS_REDIRECT_KEY) === "1";
+    window.sessionStorage.removeItem(PENDING_WS_REDIRECT_KEY);
+  } catch {
+    wsRedirectRequested = false;
+  }
+
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (wsRedirectRequested && credential?.accessToken) {
+    saveWorkspaceToken(credential.accessToken);
+  }
+
+  const idToken = await result.user.getIdToken();
+  return {
+    user: result.user,
+    accessToken: hydrateWorkspaceToken(),
+    idToken,
+  };
+}
+
+export async function googleSignIn(
+  accountType?: "doctor" | "hospital" | "patient"
+): Promise<{ user: User; accessToken: string | null; idToken: string } | null> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, googleBasicProvider);
+    const idToken = await result.user.getIdToken();
+    return { user: result.user, accessToken: hydrateWorkspaceToken(), idToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || "";
+    if (code === "auth/popup-blocked" && isTopLevelWindow()) {
+      try {
+        if (accountType) {
+          window.sessionStorage.setItem(PENDING_GOOGLE_ROLE_KEY, accountType);
+        }
+        window.sessionStorage.removeItem(PENDING_WS_REDIRECT_KEY);
+      } catch {
+        // Ignore storage failures
+      }
+      await signInWithRedirect(auth, googleBasicProvider);
+      return null;
+    }
+    throw err;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function connectGoogleWorkspace(): Promise<{
+  user: User;
+  accessToken: string;
+  idToken: string;
+} | null> {
+  try {
+    isSigningIn = true;
+    const provider = buildWorkspaceProvider(auth.currentUser?.email);
+    const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error("Failed to obtain Google Workspace access token from Firebase Auth.");
+      throw new Error(
+        "Google Workspace permission was not granted. Please approve the requested calendar/workspace access when prompted."
+      );
     }
-    cachedAccessToken = credential.accessToken;
+    saveWorkspaceToken(credential.accessToken);
     const idToken = await result.user.getIdToken();
-    return { user: result.user, accessToken: cachedAccessToken, idToken };
+    return { user: result.user, accessToken: credential.accessToken, idToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || "";
+    if (code === "auth/popup-blocked" && isTopLevelWindow()) {
+      try {
+        window.sessionStorage.setItem(PENDING_WS_REDIRECT_KEY, "1");
+      } catch {
+        // Ignore storage failures
+      }
+      await signInWithRedirect(auth, buildWorkspaceProvider(auth.currentUser?.email));
+      return null;
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
@@ -207,9 +357,8 @@ export async function emailSignIn(
 ): Promise<{ user: User; idToken: string }> {
   try {
     isSigningIn = true;
-    isEmailAuthActive = true;
     const result = await signInWithEmailAndPassword(auth, email.trim(), password);
-    cachedAccessToken = null;
+    saveWorkspaceToken(null);
     const idToken = await result.user.getIdToken();
     return { user: result.user, idToken };
   } finally {
@@ -224,7 +373,6 @@ export async function emailSignUp(
 ): Promise<{ user: User; idToken: string; verificationSent: boolean }> {
   try {
     isSigningIn = true;
-    isEmailAuthActive = true;
     const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
     if (displayName.trim()) {
       await updateProfile(result.user, { displayName: displayName.trim().slice(0, 120) });
@@ -236,7 +384,7 @@ export async function emailSignUp(
     } catch {
       verificationSent = false;
     }
-    cachedAccessToken = null;
+    saveWorkspaceToken(null);
     const idToken = await result.user.getIdToken(true);
     return { user: result.user, idToken, verificationSent };
   } finally {
@@ -245,13 +393,22 @@ export async function emailSignUp(
 }
 
 export async function getAccessToken(): Promise<string | null> {
-  return cachedAccessToken;
+  return hydrateWorkspaceToken();
 }
 
 export async function logout(): Promise<void> {
   const uid = auth.currentUser?.uid;
   await auth.signOut();
-  cachedAccessToken = null;
+  saveWorkspaceToken(null);
+  cachedPendingGoogleRole = undefined;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(PENDING_GOOGLE_ROLE_KEY);
+      window.sessionStorage.removeItem(PENDING_WS_REDIRECT_KEY);
+    } catch {
+      // Ignore storage failures
+    }
+  }
   if (uid) {
     syncedProfileKeys.delete(uid);
   }
