@@ -186,15 +186,25 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
     // Prefer MediaRecorder -> Groq Whisper for high accuracy across Indian languages
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
         streamRef.current = stream;
         audioChunksRef.current = [];
 
-        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : MediaRecorder.isTypeSupported("audio/webm")
-          ? "audio/webm"
-          : "";
+        const candidates = [
+          { mime: "audio/webm;codecs=opus", ext: "webm" },
+          { mime: "audio/webm", ext: "webm" },
+          { mime: "audio/mp4", ext: "m4a" },
+          { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+        ];
+        const chosen = candidates.find((c) => MediaRecorder.isTypeSupported(c.mime));
+        const mimeType = chosen?.mime || "";
+        const ext = chosen?.ext || "webm";
 
         const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
         mediaRecorderRef.current = recorder;
@@ -208,8 +218,10 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
         recorder.onstop = () => {
           stopMediaStream();
           const blob = new Blob(audioChunksRef.current, { type: mimeType || "audio/webm" });
-          if (blob.size > 0) {
-            void uploadAudioForTranslation(blob);
+          if (blob.size > 200) {
+            void uploadAudioForTranslation(blob, ext);
+          } else {
+            setNotice("Recording too short. Tap Speak, speak clearly, then tap Stop.");
           }
         };
 
@@ -217,8 +229,16 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
         setIsRecording(true);
         setNotice("Listening… tap Stop when you finish speaking.");
         return;
-      } catch {
+      } catch (err) {
         stopMediaStream();
+        const errName =
+          err && typeof err === "object" && "name" in err
+            ? String((err as { name: string }).name)
+            : "";
+        if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+          setNotice("Microphone access was blocked. Allow microphone permission in your browser bar and try again.");
+          return;
+        }
         startBrowserSpeechFallback();
         return;
       }
@@ -227,12 +247,12 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
     startBrowserSpeechFallback();
   }
 
-  async function uploadAudioForTranslation(blob: Blob) {
+  async function uploadAudioForTranslation(blob: Blob, ext = "webm") {
     setIsProcessing(true);
     setNotice("Understanding your voice and translating…");
     try {
       const form = new FormData();
-      form.append("audio", blob, "voice.webm");
+      form.append("audio", blob, `voice.${ext}`);
       form.append("sourceLang", sourceLang);
       form.append("targetLang", targetLang);
 

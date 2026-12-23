@@ -1,7 +1,8 @@
 const GROQ_API_BASE = "https://api.groq.com/openai/v1";
 
-export const GROQ_CHAT_FAST_MODEL = "llama-3.1-8b-instant";
-export const GROQ_CHAT_SMART_MODEL = "llama-3.3-70b-versatile";
+export const GROQ_CHAT_FAST_MODEL = "openai/gpt-oss-20b";
+export const GROQ_CHAT_SMART_MODEL = "openai/gpt-oss-120b";
+export const GROQ_CHAT_FALLBACK_MODEL = "qwen/qwen3.8-27b";
 export const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
 
 const LANGUAGE_NAME_MAP: Record<string, string> = {
@@ -55,6 +56,21 @@ const WHISPER_LANG_CODES = new Set([
   "fr",
   "de",
   "ja",
+]);
+
+const SILENCE_HALLUCINATIONS = new Set([
+  "thank you",
+  "thank you.",
+  "thanks",
+  "thanks.",
+  "thanks for watching",
+  "thanks for watching.",
+  "you",
+  "you.",
+  "bye",
+  "bye.",
+  "...",
+  ".",
 ]);
 
 export function getLanguageFullName(code: string | undefined): string {
@@ -132,34 +148,36 @@ export interface GroqMessage {
   content: string;
 }
 
-export async function groqChatCompletion(options: {
+async function callSingleGroqChat(options: {
+  apiKey: string;
+  model: string;
   messages: GroqMessage[];
-  model?: string;
-  temperature?: number;
-  maxTokens?: number;
-  timeoutMs?: number;
+  temperature: number;
+  maxTokens: number;
+  timeoutMs: number;
 }): Promise<{ text: string; model: string }> {
-  const apiKey = getGroqApiKey();
-  if (!apiKey) {
-    throw new Error("GROQ_API_KEY is not configured.");
-  }
-  const model = options.model || GROQ_CHAT_SMART_MODEL;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 20000);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
+
+  const isGptOss = options.model.startsWith("openai/gpt-oss");
+  const payload: Record<string, unknown> = {
+    model: options.model,
+    messages: options.messages,
+    temperature: options.temperature,
+    max_tokens: isGptOss ? Math.max(options.maxTokens, 900) : options.maxTokens,
+  };
+  if (isGptOss) {
+    payload.reasoning_effort = "low";
+  }
 
   try {
     const res = await fetch(`${GROQ_API_BASE}/chat/completions`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${options.apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model,
-        messages: options.messages,
-        temperature: options.temperature ?? 0.35,
-        max_tokens: options.maxTokens ?? 700,
-      }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
       cache: "no-store",
     });
@@ -177,10 +195,48 @@ export async function groqChatCompletion(options: {
     if (!text) {
       throw new Error("Groq returned an empty response.");
     }
-    return { text, model: data.model || model };
+    return { text, model: data.model || options.model };
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export async function groqChatCompletion(options: {
+  messages: GroqMessage[];
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  timeoutMs?: number;
+}): Promise<{ text: string; model: string }> {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new Error("GROQ_API_KEY is not configured.");
+  }
+
+  const primary = options.model || GROQ_CHAT_SMART_MODEL;
+  const candidates = Array.from(
+    new Set([primary, GROQ_CHAT_FAST_MODEL, GROQ_CHAT_FALLBACK_MODEL])
+  );
+  const temperature = options.temperature ?? 0.35;
+  const maxTokens = options.maxTokens ?? 900;
+  const timeoutMs = options.timeoutMs ?? 20000;
+
+  let lastError: Error | null = null;
+  for (const model of candidates) {
+    try {
+      return await callSingleGroqChat({
+        apiKey,
+        model,
+        messages: options.messages,
+        temperature,
+        maxTokens,
+        timeoutMs,
+      });
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error("Groq chat failed.");
+    }
+  }
+  throw lastError || new Error("Groq chat failed.");
 }
 
 export async function groqTranscribeAudio(options: {
@@ -194,51 +250,83 @@ export async function groqTranscribeAudio(options: {
     throw new Error("GROQ_API_KEY is not configured.");
   }
 
-  const form = new FormData();
-  form.append("file", options.audioBlob, options.filename || "speech.webm");
-  form.append("model", GROQ_WHISPER_MODEL);
-  form.append("response_format", "verbose_json");
-  form.append(
-    "prompt",
-    "Medical conversation, symptoms, medicines, allergies, emergency help, doctor visit."
-  );
-
   const normalizedLang = (options.languageHint || "").trim().toLowerCase();
-  if (normalizedLang && normalizedLang !== "auto" && WHISPER_LANG_CODES.has(normalizedLang)) {
-    form.append("language", normalizedLang);
-  }
+  const modelsToTry = [GROQ_WHISPER_MODEL, "whisper-large-v3"];
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 25000);
+  let lastError: Error | null = null;
+  for (const whisperModel of modelsToTry) {
+    const form = new FormData();
+    form.append("file", options.audioBlob, options.filename || "speech.webm");
+    form.append("model", whisperModel);
+    form.append("response_format", "verbose_json");
+    form.append("temperature", "0");
+    form.append(
+      "prompt",
+      "Medical conversation, symptoms, medicines, allergies, emergency help, doctor visit."
+    );
 
-  try {
-    const res = await fetch(`${GROQ_API_BASE}/audio/transcriptions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: form,
-      signal: controller.signal,
-      cache: "no-store",
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      throw new Error(`Groq speech error (${res.status}): ${errBody.slice(0, 180)}`);
+    if (normalizedLang && normalizedLang !== "auto" && WHISPER_LANG_CODES.has(normalizedLang)) {
+      form.append("language", normalizedLang);
     }
 
-    const data = (await res.json()) as {
-      text?: string;
-      language?: string;
-    };
-    return {
-      text: (data.text || "").trim(),
-      detectedLanguage: (data.language || normalizedLang || "en").toLowerCase(),
-      model: GROQ_WHISPER_MODEL,
-    };
-  } finally {
-    clearTimeout(timeout);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 25000);
+
+    try {
+      const res = await fetch(`${GROQ_API_BASE}/audio/transcriptions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: form,
+        signal: controller.signal,
+        cache: "no-store",
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => "");
+        lastError = new Error(`Groq speech error (${res.status}): ${errBody.slice(0, 180)}`);
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        text?: string;
+        language?: string;
+        segments?: Array<{ no_speech_prob?: number; text?: string }>;
+      };
+      const rawText = (data.text || "").trim();
+      const segs = Array.isArray(data.segments) ? data.segments : [];
+      const avgNoSpeech =
+        segs.length > 0
+          ? segs.reduce((sum, s) => sum + (Number(s.no_speech_prob) || 0), 0) / segs.length
+          : 0;
+
+      // Filter pure silence hallucinations cleanly
+      if (
+        !rawText ||
+        (segs.length > 0 && avgNoSpeech >= 0.72) ||
+        (avgNoSpeech >= 0.42 && SILENCE_HALLUCINATIONS.has(rawText.toLowerCase()))
+      ) {
+        return {
+          text: "",
+          detectedLanguage: (data.language || normalizedLang || "en").toLowerCase(),
+          model: whisperModel,
+        };
+      }
+
+      return {
+        text: rawText,
+        detectedLanguage: (data.language || normalizedLang || "en").toLowerCase(),
+        model: whisperModel,
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error("Speech transcription failed.");
+    } finally {
+      clearTimeout(timeout);
+    }
   }
+
+  throw lastError || new Error("Groq speech transcription failed.");
 }
 
 export async function groqTranslateMedicalText(options: {
@@ -269,14 +357,14 @@ export async function groqTranslateMedicalText(options: {
       messages,
       model: GROQ_CHAT_SMART_MODEL,
       temperature: 0.2,
-      maxTokens: 500,
+      maxTokens: 900,
     });
   } catch {
     result = await groqChatCompletion({
       messages,
       model: GROQ_CHAT_FAST_MODEL,
       temperature: 0.2,
-      maxTokens: 500,
+      maxTokens: 900,
     });
   }
 
