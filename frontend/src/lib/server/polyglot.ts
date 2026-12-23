@@ -766,6 +766,64 @@ export function updateSqlUserProfile(
   return updated;
 }
 
+export function upsertSqlUserFromAuth(input: {
+  username: string;
+  displayName?: string;
+  accountType: AccountType;
+  scopes: string[];
+  profilePatch?: Partial<SqlUserProfile>;
+}): SqlUserRow {
+  const pg = getPolyglot().postgres;
+  const normalized = input.username.trim().toLowerCase();
+  const existing = pg.users.get(normalized);
+  const now = new Date().toISOString();
+
+  if (existing) {
+    const merged: SqlUserRow = {
+      ...existing,
+      displayName: input.displayName?.trim().slice(0, 120) || existing.displayName,
+      scopes: input.scopes.length > 0 ? input.scopes : existing.scopes,
+      profile: {
+        ...existing.profile,
+        ...input.profilePatch,
+        accountType: existing.accountType,
+      },
+      updatedAt: now,
+    };
+    pg.users.set(normalized, merged);
+    persistPolyglot();
+    return merged;
+  }
+
+  const role: SqlUserRow["role"] =
+    input.accountType === "patient"
+      ? "patient"
+      : input.accountType === "hospital"
+      ? "coordinator"
+      : "clinician";
+
+  const created: SqlUserRow = {
+    id: `usr_${crypto.randomBytes(6).toString("hex")}`,
+    username: normalized,
+    displayName: input.displayName?.trim().slice(0, 120) || normalized,
+    role,
+    accountType: input.accountType,
+    profile: {
+      country: "India",
+      onboardingCompleted: input.accountType !== "patient",
+      ...input.profilePatch,
+      accountType: input.accountType,
+    },
+    passwordHash: "",
+    scopes: input.scopes,
+    createdAt: now,
+    updatedAt: now,
+  };
+  pg.users.set(normalized, created);
+  persistPolyglot();
+  return created;
+}
+
 export function findSqlUser(username: string): SqlUserRow | undefined {
   return getPolyglot().postgres.users.get(username.trim().toLowerCase());
 }

@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private clinician profile stored at /users/{userId}. Access is restricted strictly to the owning user or an administrator.",
+      "description": "Private user profile (patient, doctor, or hospital) stored at /users/{userId}. Access is restricted strictly to the owning user or an administrator.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -14,14 +14,19 @@
         },
         "displayName": {
           "type": "string",
-          "description": "Clinician display name shown in the MediCard header.",
+          "description": "Display name shown in the MediCard header and profile.",
           "minLength": 1,
           "maxLength": 120
         },
         "role": {
           "type": "string",
           "description": "Workspace role assigned at registration.",
-          "enum": ["clinician"]
+          "enum": ["clinician", "doctor", "hospital", "patient"]
+        },
+        "accountType": {
+          "type": "string",
+          "description": "Portal type for UI routing.",
+          "enum": ["doctor", "hospital", "patient"]
         },
         "department": {
           "type": "string",
@@ -29,6 +34,32 @@
           "minLength": 0,
           "maxLength": 120
         },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "emergencyPhone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "specialization": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "licenseNumber": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "facilityName": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "facilityType": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "city": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "postalCode": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "country": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "experienceYears": { "type": "integer" },
+        "consultationFee": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "bedCount": { "type": "integer" },
+        "icuBeds": { "type": "integer" },
+        "departments": { "type": "array" },
+        "languagesSpoken": { "type": "array" },
+        "insuranceAccepted": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "shiftHours": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "website": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "preferredLanguage": { "type": "string", "minLength": 0, "maxLength": 12 },
+        "hospitalVerified": { "type": "boolean" },
+        "verificationMethod": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "onboardingCompleted": { "type": "boolean" },
+        "healthSurvey": { "type": "object" },
         "createdAt": {
           "type": "string",
           "format": "date-time",

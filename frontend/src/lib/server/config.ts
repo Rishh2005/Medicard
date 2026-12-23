@@ -159,8 +159,8 @@ export function getConfig(): MediCardConfig {
     identityPrivateKey = devKeys!.identityPrivateKey;
   }
 
-  const parsedTtl = Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || "3600", 10);
-  const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 60 && parsedTtl <= 86400 ? parsedTtl : 3600;
+  const parsedTtl = Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || "2592000", 10);
+  const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 60 && parsedTtl <= 31536000 ? parsedTtl : 2592000;
 
   const envUsers = parseUsersJson(process.env.MEDICARD_AUTH_USERS_JSON);
 

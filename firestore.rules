@@ -211,7 +211,7 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
     }
 
     match /careWorkflows/{workflowId} {

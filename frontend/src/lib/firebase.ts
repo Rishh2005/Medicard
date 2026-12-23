@@ -2,12 +2,14 @@
 
 import { getApp, getApps, initializeApp } from "firebase/app";
 import {
+  browserLocalPersistence,
   createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -109,11 +111,19 @@ function buildWorkspaceProvider(loginHint?: string | null): GoogleAuthProvider {
 
 const WS_TOKEN_STORAGE_KEY = "medicard:ws_token";
 const PENDING_GOOGLE_ROLE_KEY = "medicard:google_pending_role";
+const PENDING_HOSPITAL_META_KEY = "medicard:google_pending_hospital";
 const PENDING_WS_REDIRECT_KEY = "medicard:google_pending_ws";
+
+export interface PendingHospitalGoogleMeta {
+  verificationCode: string;
+  registrationNumber: string;
+  facilityName: string;
+}
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 let cachedPendingGoogleRole: "doctor" | "hospital" | "patient" | null | undefined = undefined;
+let cachedPendingHospitalMeta: PendingHospitalGoogleMeta | null | undefined = undefined;
 let connectionTested = false;
 
 function saveWorkspaceToken(token: string | null): void {
@@ -164,6 +174,34 @@ export function consumePendingGoogleAccountType(): "doctor" | "hospital" | "pati
   }
 }
 
+export function consumePendingHospitalMeta(): PendingHospitalGoogleMeta | null {
+  if (cachedPendingHospitalMeta !== undefined) {
+    return cachedPendingHospitalMeta;
+  }
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_HOSPITAL_META_KEY);
+    window.sessionStorage.removeItem(PENDING_HOSPITAL_META_KEY);
+    if (!raw) {
+      cachedPendingHospitalMeta = null;
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<PendingHospitalGoogleMeta>;
+    if (parsed.verificationCode && parsed.registrationNumber) {
+      cachedPendingHospitalMeta = {
+        verificationCode: String(parsed.verificationCode),
+        registrationNumber: String(parsed.registrationNumber),
+        facilityName: String(parsed.facilityName || ""),
+      };
+      return cachedPendingHospitalMeta;
+    }
+    cachedPendingHospitalMeta = null;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function isTopLevelWindow(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -186,6 +224,7 @@ export async function testConnection(): Promise<void> {
 }
 
 if (typeof window !== "undefined") {
+  void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
   void testConnection();
 }
 
@@ -289,7 +328,8 @@ export async function checkGoogleRedirectResult(): Promise<{
 }
 
 export async function googleSignIn(
-  accountType?: "doctor" | "hospital" | "patient"
+  accountType?: "doctor" | "hospital" | "patient",
+  hospitalMeta?: PendingHospitalGoogleMeta
 ): Promise<{ user: User; accessToken: string | null; idToken: string } | null> {
   try {
     isSigningIn = true;
@@ -302,6 +342,11 @@ export async function googleSignIn(
       try {
         if (accountType) {
           window.sessionStorage.setItem(PENDING_GOOGLE_ROLE_KEY, accountType);
+        }
+        if (hospitalMeta) {
+          window.sessionStorage.setItem(PENDING_HOSPITAL_META_KEY, JSON.stringify(hospitalMeta));
+        } else {
+          window.sessionStorage.removeItem(PENDING_HOSPITAL_META_KEY);
         }
         window.sessionStorage.removeItem(PENDING_WS_REDIRECT_KEY);
       } catch {
@@ -401,9 +446,11 @@ export async function logout(): Promise<void> {
   await auth.signOut();
   saveWorkspaceToken(null);
   cachedPendingGoogleRole = undefined;
+  cachedPendingHospitalMeta = undefined;
   if (typeof window !== "undefined") {
     try {
       window.sessionStorage.removeItem(PENDING_GOOGLE_ROLE_KEY);
+      window.sessionStorage.removeItem(PENDING_HOSPITAL_META_KEY);
       window.sessionStorage.removeItem(PENDING_WS_REDIRECT_KEY);
     } catch {
       // Ignore storage failures
@@ -566,7 +613,7 @@ export async function saveUserProfile(
   const path = `users/${uid}`;
   const ref = doc(db, "users", uid);
   const cleanPayload: Record<string, unknown> = {
-    displayName: (patch.displayName || "MediCard User").trim().slice(0, 120),
+    displayName: (patch.displayName || "").trim().slice(0, 120) || "MediCard User",
     accountType:
       patch.accountType === "hospital"
         ? "hospital"

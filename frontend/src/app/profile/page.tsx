@@ -104,8 +104,9 @@ export default function ProfilePage() {
 
   useEffect(() => {
     const fallbackName =
-      firebaseUser?.displayName ||
+      userProfile?.displayName ||
       accountUser?.displayName ||
+      firebaseUser?.displayName ||
       accountUser?.username ||
       "";
     setDisplayName(fallbackName);

@@ -27,11 +27,13 @@ import {
   type UserProfileFields,
 } from "@/lib/api";
 import {
+  auth,
   CareWorkflowRecord,
   checkGoogleRedirectResult,
   clearWorkspaceTokenCache,
   connectGoogleWorkspace,
   consumePendingGoogleAccountType,
+  consumePendingHospitalMeta,
   createCareWorkflow,
   createWorkspaceLink,
   db,
@@ -42,6 +44,7 @@ import {
   listCareWorkflows,
   listWorkspaceLinks,
   logout,
+  type PendingHospitalGoogleMeta,
   removeCareWorkflow,
   removeWorkspaceLink,
   saveUserProfile,
@@ -224,6 +227,18 @@ function saveProfileSnapshot(profile: UserProfileFields, displayName?: string): 
   }
 }
 
+function readProfileSnapshot(): (UserProfileFields & { displayName?: string }) | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PROFILE_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfileFields & { displayName?: string };
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function clearAccountLocalCaches(): void {
   if (typeof window === "undefined") return;
   try {
@@ -333,19 +348,49 @@ export function MediCardProvider({
     setPendingSyncCount(getOfflineQueue().length);
   }, []);
 
+  const clinicalTokenRef = useRef(clinicalToken);
+  clinicalTokenRef.current = clinicalToken;
+  const userProfileRef = useRef<UserProfileFields | null>(userProfile);
+  userProfileRef.current = userProfile;
+  const accountUserRef = useRef<AuthAccountSummary | null>(accountUser);
+  accountUserRef.current = accountUser;
+  const firebaseSettledRef = useRef(false);
+  const tokenInvalidRef = useRef(false);
+
   // Restore saved session immediately so returning users avoid repeated logins
   useEffect(() => {
     const saved = readLocalSession();
+    const snapshot = readProfileSnapshot();
     if (!saved) return;
-    setAccountUser(saved.user);
+
+    const initialProfile: UserProfileFields = {
+      ...saved.user.profile,
+      ...snapshot,
+      accountType:
+        snapshot?.accountType ||
+        saved.user.profile?.accountType ||
+        saved.user.accountType ||
+        "patient",
+    };
+    const initialDisplayName =
+      snapshot?.displayName ||
+      saved.user.displayName ||
+      saved.user.username;
+    const initialUser: AuthAccountSummary = {
+      ...saved.user,
+      displayName: initialDisplayName,
+      accountType: initialProfile.accountType || "patient",
+      profile: initialProfile,
+    };
+
+    setAccountUser(initialUser);
+    setUserProfile(initialProfile);
     setClinicalToken(saved.token);
-    if (saved.user.profile) {
-      setUserProfile(saved.user.profile);
-      if (saved.user.profile.preferredLanguage && isValidLanguage(saved.user.profile.preferredLanguage)) {
-        setPreferredLanguageState(saved.user.profile.preferredLanguage as AppLanguage);
-      }
-    } else {
-      setUserProfile({ accountType: saved.user.accountType || "patient" });
+    if (
+      initialProfile.preferredLanguage &&
+      isValidLanguage(initialProfile.preferredLanguage)
+    ) {
+      setPreferredLanguageState(initialProfile.preferredLanguage as AppLanguage);
     }
     setNeedsAuth(false);
     setIsCheckingAuth(false);
@@ -357,34 +402,66 @@ export function MediCardProvider({
       })
         .then(async (res) => {
           if (res.status === 401) {
-            clearLocalSession();
+            tokenInvalidRef.current = true;
             setClinicalToken("");
-            setAccountUser(null);
-            setUserProfile(null);
-            if (!firebaseUser) setNeedsAuth(true);
+            // If Firebase Auth already confirmed no signed-in user, clear expired email/password session
+            if (auth.currentUser) {
+              try {
+                const freshIdToken = await auth.currentUser.getIdToken(true);
+                await exchangeFirebaseTokenRef.current?.(
+                  freshIdToken,
+                  initialProfile.accountType,
+                  auth.currentUser
+                );
+              } catch {
+                // Handled by initAuth listener if refresh fails
+              }
+            } else if (firebaseSettledRef.current) {
+              clearLocalSession();
+              setAccountUser(null);
+              setUserProfile(null);
+              setNeedsAuth(true);
+            }
             return;
           }
           if (!res.ok) return;
           const data = (await res.json()) as {
+            user?: AuthAccountSummary | null;
             displayName?: string;
             accountType?: AccountPortalType;
             profile?: UserProfileFields;
           };
+          const serverUser = data.user;
+          const serverProfile = serverUser?.profile ?? data.profile;
+          const serverAccountType =
+            serverUser?.accountType ||
+            data.accountType ||
+            initialProfile.accountType ||
+            "patient";
           const mergedProfile: UserProfileFields = {
             ...saved.user.profile,
-            ...data.profile,
-            accountType: data.accountType || saved.user.accountType || "patient",
+            ...serverProfile,
+            ...snapshot,
+            accountType: serverAccountType,
           };
+          const resolvedDisplayName =
+            snapshot?.displayName ||
+            serverUser?.displayName ||
+            data.displayName ||
+            initialUser.displayName;
+          mergedProfile.displayName = resolvedDisplayName;
+
           const mergedUser: AuthAccountSummary = {
-            ...saved.user,
-            displayName: data.displayName || saved.user.displayName,
-            accountType: mergedProfile.accountType || "patient",
+            ...initialUser,
+            ...(serverUser ?? {}),
+            displayName: resolvedDisplayName,
+            accountType: serverAccountType,
             profile: mergedProfile,
           };
           setAccountUser(mergedUser);
           setUserProfile(mergedProfile);
           saveLocalSession(saved.token, mergedUser);
-          saveProfileSnapshot(mergedProfile, mergedUser.displayName);
+          saveProfileSnapshot(mergedProfile, resolvedDisplayName);
           if (
             mergedProfile.preferredLanguage &&
             isValidLanguage(mergedProfile.preferredLanguage)
@@ -438,8 +515,6 @@ export function MediCardProvider({
     }
   }, []);
 
-  const clinicalTokenRef = useRef(clinicalToken);
-  clinicalTokenRef.current = clinicalToken;
 
   const loadFirestoreData = useCallback(async (uid: string) => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -528,24 +603,62 @@ export function MediCardProvider({
   }, [isOnline]);
 
   const applyLoadedProfile = useCallback(
-    (profile: UserProfileFields | null) => {
+    (profile: UserProfileFields | null, overrideDisplayName?: string) => {
       if (!profile) return;
-      setUserProfile(profile);
-      saveProfileSnapshot(profile);
-      if (profile.preferredLanguage && isValidLanguage(profile.preferredLanguage)) {
-        setPreferredLanguage(profile.preferredLanguage as AppLanguage);
+      const snapshot = readProfileSnapshot();
+      const merged: UserProfileFields = {
+        ...snapshot,
+        ...userProfileRef.current,
+        ...profile,
+        accountType:
+          profile.accountType ||
+          userProfileRef.current?.accountType ||
+          snapshot?.accountType ||
+          accountUserRef.current?.accountType ||
+          "patient",
+      };
+      const resolvedDisplay =
+        overrideDisplayName?.trim() ||
+        profile.displayName?.trim() ||
+        userProfileRef.current?.displayName?.trim() ||
+        snapshot?.displayName?.trim() ||
+        accountUserRef.current?.displayName;
+      if (resolvedDisplay) {
+        merged.displayName = resolvedDisplay;
+      }
+
+      setUserProfile(merged);
+      saveProfileSnapshot(merged, resolvedDisplay);
+
+      setAccountUser((prev) => {
+        if (!prev) return prev;
+        const nextUser: AuthAccountSummary = {
+          ...prev,
+          displayName: resolvedDisplay || prev.displayName,
+          accountType: merged.accountType || prev.accountType || "patient",
+          profile: merged,
+        };
+        if (clinicalTokenRef.current) {
+          saveLocalSession(clinicalTokenRef.current, nextUser);
+        }
+        return nextUser;
+      });
+
+      if (merged.preferredLanguage && isValidLanguage(merged.preferredLanguage)) {
+        setPreferredLanguage(merged.preferredLanguage as AppLanguage);
       }
     },
     [setPreferredLanguage]
   );
 
   const refreshUserProfile = useCallback(async () => {
+    let loadedFromFirebase: UserProfileFields | null = null;
     if (firebaseUser?.emailVerified && (typeof navigator === "undefined" || navigator.onLine)) {
       try {
         const fbProfile = await getUserProfile(firebaseUser.uid);
         if (fbProfile) {
-          applyLoadedProfile(fbProfile);
-          return;
+          loadedFromFirebase = fbProfile;
+          applyLoadedProfile(fbProfile, fbProfile.displayName);
         }
       } catch {
         // Fallback to server profile below
@@ -555,10 +668,20 @@ export function MediCardProvider({
       try {
         const res = await fetchServerProfile(clinicalTokenRef.current);
         if (res) {
-          applyLoadedProfile({
+          const combined: UserProfileFields = {
             ...res.profile,
-            accountType: res.accountType || res.profile?.accountType || "patient",
-          });
+            ...loadedFromFirebase,
+            displayName:
+              loadedFromFirebase?.displayName ||
+              res.displayName ||
+              res.profile?.displayName,
+            accountType:
+              loadedFromFirebase?.accountType ||
+              res.accountType ||
+              res.profile?.accountType ||
+              "patient",
+          };
+          applyLoadedProfile(combined, combined.displayName);
         }
       } catch {
         // Ignore if session doesn't have a server SQL record yet
@@ -566,61 +689,44 @@ export function MediCardProvider({
     }
   }, [firebaseUser, applyLoadedProfile]);
 
+  const exchangeFirebaseTokenRef = useRef<
+    | ((
+        idToken: string,
+        selectedType?: AccountPortalType,
+        userSummary?: { email?: string | null; uid: string; displayName?: string | null },
+        hospitalMeta?: PendingHospitalGoogleMeta | null
+      ) => Promise<{ token: string | null; user?: AuthAccountSummary; error?: string }>)
+    | null
+  >(null);
+
   const saveFullProfile = useCallback(
     async (patch: UserProfileFields & { displayName?: string }) => {
+      const accountTypeResolved: AccountPortalType =
+        patch.accountType || userProfile?.accountType || accountUser?.accountType || "patient";
+      const resolvedDisplayName =
+        patch.displayName?.trim() ||
+        userProfile?.displayName?.trim() ||
+        accountUser?.displayName?.trim() ||
+        firebaseUser?.displayName?.trim() ||
+        firebaseUser?.email ||
+        accountUser?.username ||
+        "MediCard User";
+
       const nextProfile: UserProfileFields = {
         ...userProfile,
         ...patch,
+        displayName: resolvedDisplayName,
+        accountType: accountTypeResolved,
       };
-      const accountTypeResolved: AccountPortalType =
-        patch.accountType || userProfile?.accountType || accountUser?.accountType || "patient";
-      nextProfile.accountType = accountTypeResolved;
 
-      let savedAnywhere = false;
-
-      if (firebaseUser?.emailVerified && (typeof navigator === "undefined" || navigator.onLine)) {
-        await saveUserProfile(firebaseUser.uid, {
-          ...nextProfile,
-          displayName:
-            patch.displayName?.trim() ||
-            firebaseUser.displayName ||
-            firebaseUser.email ||
-            "User",
-        });
-        savedAnywhere = true;
-      }
-
-      if (clinicalTokenRef.current && (typeof navigator === "undefined" || navigator.onLine)) {
-        try {
-          const resolvedDisplayName =
-            patch.displayName?.trim() ||
-            accountUser?.displayName ||
-            firebaseUser?.displayName ||
-            firebaseUser?.email ||
-            accountUser?.username ||
-            "User";
-          const updated = await updateServerProfile(clinicalTokenRef.current, {
-            displayName: resolvedDisplayName,
-            accountType: accountTypeResolved,
-            profile: nextProfile,
-          });
-          setUserProfile({ ...nextProfile, ...updated.profile });
-          savedAnywhere = true;
-        } catch {
-          if (!savedAnywhere) {
-            throw new Error("Could not save profile right now. Please try again.");
-          }
-        }
-      }
-
+      // Update local state and snapshot immediately so edits never flicker or disappear
       setUserProfile(nextProfile);
-      const nextDisplay = patch.displayName?.trim() || accountUser?.displayName || firebaseUser?.displayName || "";
-      saveProfileSnapshot(nextProfile, nextDisplay);
+      saveProfileSnapshot(nextProfile, resolvedDisplayName);
       setAccountUser((prev) => {
         if (!prev) return prev;
         const updatedUser: AuthAccountSummary = {
           ...prev,
-          displayName: patch.displayName?.trim() || prev.displayName,
+          displayName: resolvedDisplayName,
           accountType: accountTypeResolved,
           profile: nextProfile,
         };
@@ -631,6 +737,99 @@ export function MediCardProvider({
       });
       if (patch.preferredLanguage && isValidLanguage(patch.preferredLanguage)) {
         setPreferredLanguage(patch.preferredLanguage as AppLanguage);
+      }
+
+      let savedAnywhere = false;
+      let lastError: unknown = null;
+
+      if (firebaseUser?.emailVerified && (typeof navigator === "undefined" || navigator.onLine)) {
+        try {
+          await saveUserProfile(firebaseUser.uid, {
+            ...nextProfile,
+            displayName: resolvedDisplayName,
+          });
+          savedAnywhere = true;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      const tryServerSave = async (token: string) => {
+        const updated = await updateServerProfile(token, {
+          displayName: resolvedDisplayName,
+          accountType: accountTypeResolved,
+          profile: nextProfile,
+        });
+        const mergedAfterServer: UserProfileFields = {
+          ...nextProfile,
+          ...updated.profile,
+          displayName: updated.displayName || resolvedDisplayName,
+          accountType: updated.accountType || accountTypeResolved,
+        };
+        setUserProfile(mergedAfterServer);
+        saveProfileSnapshot(mergedAfterServer, mergedAfterServer.displayName);
+        setAccountUser((prev) => {
+          if (!prev) return prev;
+          const updatedUser: AuthAccountSummary = {
+            ...prev,
+            displayName: mergedAfterServer.displayName || prev.displayName,
+            accountType: mergedAfterServer.accountType || accountTypeResolved,
+            profile: mergedAfterServer,
+          };
+          saveLocalSession(token, updatedUser);
+          return updatedUser;
+        });
+      };
+
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        let activeToken = clinicalTokenRef.current;
+        if (!activeToken && firebaseUser && exchangeFirebaseTokenRef.current) {
+          try {
+            const idToken = await firebaseUser.getIdToken();
+            const exchanged = await exchangeFirebaseTokenRef.current(
+              idToken,
+              accountTypeResolved,
+              firebaseUser
+            );
+            if (exchanged.token) activeToken = exchanged.token;
+          } catch {
+            // Continue gracefully
+          }
+        }
+
+        if (activeToken) {
+          try {
+            await tryServerSave(activeToken);
+            savedAnywhere = true;
+          } catch (err) {
+            if (firebaseUser && exchangeFirebaseTokenRef.current) {
+              try {
+                const freshIdToken = await firebaseUser.getIdToken(true);
+                const exchanged = await exchangeFirebaseTokenRef.current(
+                  freshIdToken,
+                  accountTypeResolved,
+                  firebaseUser
+                );
+                if (exchanged.token) {
+                  await tryServerSave(exchanged.token);
+                  savedAnywhere = true;
+                } else {
+                  lastError = err;
+                }
+              } catch (retryErr) {
+                lastError = retryErr;
+              }
+            } else {
+              lastError = err;
+            }
+          }
+        }
+      }
+
+      if (!savedAnywhere && (typeof navigator === "undefined" || navigator.onLine) && lastError) {
+        throw lastError instanceof Error
+          ? lastError
+          : new Error("Could not save profile right now. Please try again.");
       }
     },
     [userProfile, accountUser, firebaseUser, setPreferredLanguage]
@@ -680,51 +879,91 @@ export function MediCardProvider({
     async (
       idToken: string,
       selectedType?: AccountPortalType,
-      userSummary?: { email?: string | null; uid: string; displayName?: string | null }
-    ): Promise<string | null> => {
+      userSummary?: { email?: string | null; uid: string; displayName?: string | null },
+      hospitalMeta?: PendingHospitalGoogleMeta | null
+    ): Promise<{ token: string | null; user?: AuthAccountSummary; error?: string }> => {
       try {
         const exchangeRes = await fetch("/api/v1/auth/firebase", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             idToken,
-            ...(selectedType && selectedType !== "hospital" ? { accountType: selectedType } : {}),
+            ...(selectedType ? { accountType: selectedType } : {}),
+            ...(hospitalMeta
+              ? {
+                  verificationCode: hospitalMeta.verificationCode,
+                  registrationNumber: hospitalMeta.registrationNumber,
+                  facilityName: hospitalMeta.facilityName,
+                }
+              : {}),
           }),
           cache: "no-store",
         });
-        if (!exchangeRes.ok) return null;
-        const tokenData = (await exchangeRes.json()) as {
+        const tokenData = (await exchangeRes.json().catch(() => ({}))) as {
           access_token?: string;
           accountType?: AccountPortalType;
           scopes?: string[];
+          user?: AuthAccountSummary;
+          error?: string;
         };
-        if (tokenData.access_token) {
-          setClinicalToken(tokenData.access_token);
-          if (userSummary) {
-            const effectiveType = tokenData.accountType || selectedType || "patient";
-            const summary: AuthAccountSummary = {
-              username: userSummary.email || userSummary.uid,
-              displayName: userSummary.displayName || userSummary.email || "User",
-              role:
-                effectiveType === "patient"
-                  ? "patient"
-                  : effectiveType === "hospital"
-                  ? "hospital"
-                  : "doctor",
-              accountType: effectiveType,
-              scopes: tokenData.scopes || (effectiveType === "patient" ? ["records:read"] : []),
-            };
-            saveLocalSession(tokenData.access_token, summary);
-          }
-          return tokenData.access_token;
+        if (!exchangeRes.ok) {
+          return {
+            token: null,
+            error: tokenData.error || "Could not complete session verification.",
+          };
         }
+        if (tokenData.access_token) {
+          tokenInvalidRef.current = false;
+          setClinicalToken(tokenData.access_token);
+          const snapshot = readProfileSnapshot();
+          const serverUser = tokenData.user;
+          const effectiveType =
+            serverUser?.accountType || tokenData.accountType || selectedType || "patient";
+          const mergedProfile: UserProfileFields = {
+            ...snapshot,
+            ...userProfileRef.current,
+            ...serverUser?.profile,
+            accountType: effectiveType,
+          };
+          const resolvedDisplay =
+            snapshot?.displayName ||
+            userProfileRef.current?.displayName ||
+            serverUser?.displayName ||
+            userSummary?.displayName ||
+            userSummary?.email ||
+            "MediCard User";
+          mergedProfile.displayName = resolvedDisplay;
+
+          const summary: AuthAccountSummary = {
+            username: serverUser?.username || userSummary?.email || userSummary?.uid || "user",
+            displayName: resolvedDisplay,
+            role:
+              serverUser?.role ||
+              (effectiveType === "patient"
+                ? "patient"
+                : effectiveType === "hospital"
+                ? "hospital"
+                : "doctor"),
+            accountType: effectiveType,
+            profile: mergedProfile,
+            scopes:
+              serverUser?.scopes ||
+              tokenData.scopes ||
+              (effectiveType === "patient" ? ["records:read"] : []),
+          };
+          saveLocalSession(tokenData.access_token, summary);
+          saveProfileSnapshot(mergedProfile, resolvedDisplay);
+          return { token: tokenData.access_token, user: summary };
+        }
+        return { token: null, error: "Token exchange failed." };
       } catch {
         // Offline or temporary network issue: Firebase session stays valid
+        return { token: null };
       }
-      return null;
     },
     []
   );
+  exchangeFirebaseTokenRef.current = exchangeFirebaseToken;
 
   useEffect(() => {
     let active = true;
@@ -732,31 +971,61 @@ export function MediCardProvider({
     void checkGoogleRedirectResult()
       .then(async (redirectRes) => {
         if (!active || !redirectRes) return;
-        const pendingType = consumePendingGoogleAccountType() || accountTypeRef.current || "patient";
+        const pendingType =
+          consumePendingGoogleAccountType() || accountTypeRef.current || "patient";
+        const pendingHospital = consumePendingHospitalMeta();
+        const exchanged = await exchangeFirebaseToken(
+          redirectRes.idToken,
+          pendingType,
+          redirectRes.user,
+          pendingHospital
+        );
+        if (!active) return;
+
+        if (pendingType === "hospital" && !exchanged.token && exchanged.error) {
+          await logout().catch(() => undefined);
+          setAuthNotice(exchanged.error);
+          setNeedsAuth(true);
+          setIsCheckingAuth(false);
+          return;
+        }
+
+        const effectiveType = exchanged.user?.accountType || pendingType;
         setFirebaseUser(redirectRes.user);
         setWorkspaceToken(redirectRes.accessToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
-        setAccountUser((prev) =>
-          prev || {
+        setAccountUser(
+          exchanged.user || {
             username: redirectRes.user.email || redirectRes.user.uid,
             displayName: redirectRes.user.displayName || redirectRes.user.email || "User",
             role:
-              pendingType === "patient"
+              effectiveType === "patient"
                 ? "patient"
-                : pendingType === "hospital"
+                : effectiveType === "hospital"
                 ? "hospital"
                 : "doctor",
-            accountType: pendingType,
-            scopes: pendingType === "patient" ? ["records:read"] : [],
+            accountType: effectiveType,
+            scopes: effectiveType === "patient" ? ["records:read"] : [],
           }
         );
-        await exchangeFirebaseToken(redirectRes.idToken, pendingType, redirectRes.user);
+
         if (redirectRes.user.emailVerified) {
-          await ensureUserProfile(redirectRes.user, pendingType);
-          await loadFirestoreData(redirectRes.user.uid);
-          const fbProfile = await getUserProfile(redirectRes.user.uid);
-          applyLoadedProfile(fbProfile ?? { accountType: pendingType });
+          try {
+            await ensureUserProfile(redirectRes.user, effectiveType);
+            await loadFirestoreData(redirectRes.user.uid);
+            const fbProfile = await getUserProfile(redirectRes.user.uid);
+            applyLoadedProfile(
+              {
+                ...exchanged.user?.profile,
+                ...fbProfile,
+                accountType: fbProfile?.accountType || effectiveType,
+              },
+              fbProfile?.displayName || exchanged.user?.displayName
+            );
+          } catch (err) {
+            setGlobalError(err instanceof Error ? err.message : "Failed to sync cloud profile.");
+          }
         }
       })
       .catch((err) => {
@@ -769,8 +1038,13 @@ export function MediCardProvider({
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
         if (!active) return;
+        firebaseSettledRef.current = true;
+        tokenInvalidRef.current = false;
         const pendingType = consumePendingGoogleAccountType();
+        const pendingHospital = consumePendingHospitalMeta();
         const fallbackType = pendingType || accountTypeRef.current || "patient";
+        const snapshot = readProfileSnapshot();
+
         setFirebaseUser(signedInUser);
         setWorkspaceToken(accessToken);
         setNeedsAuth(false);
@@ -778,7 +1052,8 @@ export function MediCardProvider({
         setAccountUser((prev) =>
           prev || {
             username: signedInUser.email || signedInUser.uid,
-            displayName: signedInUser.displayName || signedInUser.email || "User",
+            displayName:
+              snapshot?.displayName || signedInUser.displayName || signedInUser.email || "User",
             role:
               fallbackType === "patient"
                 ? "patient"
@@ -786,13 +1061,31 @@ export function MediCardProvider({
                 ? "hospital"
                 : "doctor",
             accountType: fallbackType,
+            profile: snapshot || undefined,
             scopes: fallbackType === "patient" ? ["records:read"] : [],
           }
         );
         if (!clinicalTokenRef.current) {
           void signedInUser
             .getIdToken()
-            .then((idToken) => exchangeFirebaseToken(idToken, fallbackType, signedInUser))
+            .then((idToken) =>
+              exchangeFirebaseToken(idToken, fallbackType, signedInUser, pendingHospital)
+            )
+            .then((exchanged) => {
+              if (active && exchanged.user) {
+                setAccountUser((prev) => ({
+                  ...exchanged.user!,
+                  displayName:
+                    userProfileRef.current?.displayName ||
+                    prev?.displayName ||
+                    exchanged.user!.displayName,
+                  profile: {
+                    ...exchanged.user!.profile,
+                    ...userProfileRef.current,
+                  },
+                }));
+              }
+            })
             .catch(() => undefined);
         }
         if (signedInUser.emailVerified) {
@@ -800,19 +1093,7 @@ export function MediCardProvider({
             .then(async () => {
               await loadFirestoreData(signedInUser.uid);
               const fbProfile = await getUserProfile(signedInUser.uid);
-              applyLoadedProfile(fbProfile);
-              if (fbProfile?.accountType) {
-                setAccountUser((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        displayName: fbProfile.displayName || prev.displayName,
-                        accountType: fbProfile.accountType,
-                        profile: fbProfile,
-                      }
-                    : prev
-                );
-              }
+              applyLoadedProfile(fbProfile, fbProfile?.displayName);
             })
             .catch((reason) => {
               setGlobalError(reason instanceof Error ? reason.message : "Failed to sync profile.");
@@ -821,10 +1102,19 @@ export function MediCardProvider({
       },
       () => {
         if (!active) return;
+        firebaseSettledRef.current = true;
         setFirebaseUser(null);
         setWorkspaceToken(null);
-        const hasSavedSession = Boolean(clinicalTokenRef.current || readLocalSession());
-        setNeedsAuth(!hasSavedSession);
+        if (tokenInvalidRef.current) {
+          clearLocalSession();
+          setClinicalToken("");
+          setAccountUser(null);
+          setUserProfile(null);
+          setNeedsAuth(true);
+        } else {
+          const hasSavedSession = Boolean(clinicalTokenRef.current || readLocalSession());
+          setNeedsAuth(!hasSavedSession);
+        }
         setIsCheckingAuth(false);
       }
     );
@@ -835,41 +1125,91 @@ export function MediCardProvider({
   }, [loadFirestoreData, applyLoadedProfile, exchangeFirebaseToken, formatGoogleAuthError]);
 
   const handleGoogleLogin = useCallback(
-    async (selectedType: AccountPortalType = "patient") => {
+    async (
+      selectedType: AccountPortalType = "patient",
+      hospitalMeta?: PendingHospitalGoogleMeta
+    ) => {
       setIsSigningIn(true);
       setAuthNotice(null);
       setGlobalError("");
       try {
-        const res = await googleSignIn(selectedType);
+        const res = await googleSignIn(selectedType, hospitalMeta);
         if (!res) return;
+
+        const exchanged = await exchangeFirebaseToken(
+          res.idToken,
+          selectedType,
+          res.user,
+          hospitalMeta
+        );
+
+        if (selectedType === "hospital" && !exchanged.token && exchanged.error) {
+          await logout().catch(() => undefined);
+          setAuthNotice(exchanged.error);
+          setNeedsAuth(true);
+          return;
+        }
+
+        const effectiveType = exchanged.user?.accountType || selectedType;
+        const resolvedDisplay =
+          (effectiveType === "hospital" && hospitalMeta?.facilityName?.trim()) ||
+          exchanged.user?.displayName ||
+          res.user.displayName ||
+          res.user.email ||
+          "MediCard User";
+
         setFirebaseUser(res.user);
-        setAccountUser({
-          username: res.user.email || res.user.uid,
-          displayName: res.user.displayName || res.user.email || "User",
-          role:
-            selectedType === "patient"
-              ? "patient"
-              : selectedType === "hospital"
-              ? "hospital"
-              : "doctor",
-          accountType: selectedType,
-          scopes: selectedType === "patient" ? ["records:read"] : [],
-        });
+        setAccountUser(
+          exchanged.user || {
+            username: res.user.email || res.user.uid,
+            displayName: resolvedDisplay,
+            role:
+              effectiveType === "patient"
+                ? "patient"
+                : effectiveType === "hospital"
+                ? "hospital"
+                : "doctor",
+            accountType: effectiveType,
+            scopes: effectiveType === "patient" ? ["records:read"] : [],
+          }
+        );
         setUserProfile((prev) => ({
           ...prev,
-          accountType: selectedType,
+          ...exchanged.user?.profile,
+          displayName: resolvedDisplay,
+          accountType: effectiveType,
         }));
         setWorkspaceToken(res.accessToken);
         setNeedsAuth(false);
 
-        await exchangeFirebaseToken(res.idToken, selectedType, res.user);
-
         if (res.user.emailVerified) {
-          await ensureUserProfile(res.user, selectedType);
-          await loadFirestoreData(res.user.uid);
-          const fbProfile = await getUserProfile(res.user.uid);
-          applyLoadedProfile(fbProfile ?? { accountType: selectedType });
-          setSurveyDismissed(false);
+          try {
+            await ensureUserProfile(res.user, effectiveType);
+            if (effectiveType === "hospital" && hospitalMeta?.registrationNumber) {
+              await saveUserProfile(res.user.uid, {
+                displayName: resolvedDisplay,
+                accountType: "hospital",
+                facilityName: hospitalMeta.facilityName || resolvedDisplay,
+                licenseNumber: hospitalMeta.registrationNumber,
+                onboardingCompleted: true,
+              });
+            }
+            await loadFirestoreData(res.user.uid);
+            const fbProfile = await getUserProfile(res.user.uid);
+            applyLoadedProfile(
+              {
+                ...exchanged.user?.profile,
+                ...fbProfile,
+                accountType: fbProfile?.accountType || effectiveType,
+              },
+              fbProfile?.displayName || resolvedDisplay
+            );
+            setSurveyDismissed(false);
+          } catch (fsErr) {
+            setGlobalError(
+              fsErr instanceof Error ? fsErr.message : "Signed in, but cloud profile sync failed."
+            );
+          }
         }
       } catch (err) {
         console.error("Google sign-in failed:", err);
@@ -899,8 +1239,13 @@ export function MediCardProvider({
   }, [exchangeFirebaseToken, formatGoogleAuthError]);
 
   function handleAccountSuccess(token: string, user: AuthAccountSummary) {
-    const initialProfile = user.profile ?? { accountType: user.accountType || "patient" };
-    setAccountUser(user);
+    tokenInvalidRef.current = false;
+    const initialProfile: UserProfileFields = {
+      ...user.profile,
+      displayName: user.displayName || user.profile?.displayName,
+      accountType: user.accountType || "patient",
+    };
+    setAccountUser({ ...user, profile: initialProfile });
     setUserProfile(initialProfile);
     setClinicalToken(token);
     setNeedsAuth(false);
@@ -918,15 +1263,10 @@ export function MediCardProvider({
         if (!res) return;
         const mergedProfile: UserProfileFields = {
           ...res.profile,
+          displayName: res.displayName || user.displayName,
           accountType: res.accountType || user.accountType || "patient",
         };
-        applyLoadedProfile(mergedProfile);
-        saveLocalSession(token, {
-          ...user,
-          displayName: res.displayName || user.displayName,
-          accountType: mergedProfile.accountType || "patient",
-          profile: mergedProfile,
-        });
+        applyLoadedProfile(mergedProfile, mergedProfile.displayName);
       })
       .catch(() => {
         // Ignore if signed credential has no profile entry

@@ -10,6 +10,7 @@ import {
   SqlUserProfile,
   toPublicSqlUser,
   updateSqlUserProfile,
+  upsertSqlUserFromAuth,
 } from "@/lib/server/polyglot";
 import { safeExternalUrl } from "@/lib/safeUrl";
 
@@ -104,14 +105,6 @@ export async function PUT(request: NextRequest) {
   const { auth, error } = verifyBearerScope(request, "records:read");
   if (error) return error;
 
-  const existingUser = findSqlUser(auth.user);
-  if (!existingUser) {
-    return NextResponse.json(
-      { error: "Profile not found in local directory. Save via cloud account profile instead." },
-      { status: 404, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -134,24 +127,40 @@ export async function PUT(request: NextRequest) {
 
   const displayName = cleanStr(input.displayName, 120);
 
+  let targetUser = findSqlUser(auth.user);
+  if (!targetUser) {
+    // SECURITY: Least-privilege role inference — patients without clinical:route scope cannot escalate.
+    const inferredAccountType: AccountType = auth.scopes.includes("clinical:route")
+      ? rawProfile.accountType === "hospital"
+        ? "hospital"
+        : "doctor"
+      : "patient";
+    targetUser = upsertSqlUserFromAuth({
+      username: auth.user,
+      displayName: displayName || auth.user,
+      accountType: inferredAccountType,
+      scopes: auth.scopes.length > 0 ? auth.scopes : ["records:read"],
+    });
+  }
+
   // SECURITY: Prevent account-type privilege escalation via profile update.
   // Patients cannot convert themselves to doctor/hospital; unverified accounts cannot self-verify as hospital.
-  const accountType: AccountType = existingUser.accountType;
+  const accountType: AccountType = targetUser.accountType;
 
   const rawWebsite = cleanStr(rawProfile.website, 240);
   const website = rawWebsite ? safeExternalUrl(rawWebsite) : undefined;
   const healthSurvey =
     rawProfile.healthSurvey !== undefined
       ? sanitizeHealthSurvey(rawProfile.healthSurvey)
-      : existingUser.profile.healthSurvey;
+      : targetUser.profile.healthSurvey;
 
   const profilePatch: Partial<SqlUserProfile> = {
     phone: cleanStr(rawProfile.phone, 40),
     emergencyPhone: cleanStr(rawProfile.emergencyPhone, 40),
     specialization: cleanStr(rawProfile.specialization, 120),
     licenseNumber:
-      existingUser.accountType === "hospital"
-        ? existingUser.profile.licenseNumber // Verified hospital registration ID is locked
+      targetUser.accountType === "hospital" && targetUser.profile.hospitalVerified
+        ? targetUser.profile.licenseNumber // Verified hospital registration ID is locked
         : cleanStr(rawProfile.licenseNumber, 80),
     department: cleanStr(rawProfile.department, 120),
     facilityName: cleanStr(rawProfile.facilityName, 160),
@@ -172,12 +181,12 @@ export async function PUT(request: NextRequest) {
     website,
     bio: cleanStr(rawProfile.bio, 600),
     preferredLanguage: cleanStr(rawProfile.preferredLanguage, 12),
-    hospitalVerified: existingUser.profile.hospitalVerified,
-    verificationMethod: existingUser.profile.verificationMethod,
+    hospitalVerified: Boolean(targetUser.profile.hospitalVerified),
+    verificationMethod: targetUser.profile.verificationMethod,
     onboardingCompleted:
       rawProfile.onboardingCompleted !== undefined
         ? Boolean(rawProfile.onboardingCompleted)
-        : existingUser.profile.onboardingCompleted,
+        : targetUser.profile.onboardingCompleted,
     healthSurvey,
   };
 

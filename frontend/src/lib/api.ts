@@ -66,6 +66,7 @@ export interface PatientHealthSurvey {
 }
 
 export interface UserProfileFields {
+  displayName?: string;
   accountType?: AccountPortalType;
   phone?: string;
   emergencyPhone?: string;
