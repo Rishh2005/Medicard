@@ -4,19 +4,24 @@ import {
   Activity,
   CalendarClock,
   ClipboardList,
+  FileText,
   Globe,
   Layers,
   LogOut,
   MapPin,
+  Menu,
+  QrCode,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   UserRound,
   UsersRound,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import {
   type AppLanguage,
   ENGLISH_LANGUAGE,
@@ -45,47 +50,95 @@ export function AppShell({ children }: { children: ReactNode }) {
     workflows,
     preferredLanguage,
     setPreferredLanguage,
+    requestConfirm,
     signOut,
+    deleteAccount,
   } = useMediCard();
 
   const t = getTranslations(preferredLanguage);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const avatarMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAvatarOpen(false);
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!avatarOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (avatarMenuRef.current && !avatarMenuRef.current.contains(e.target as Node)) {
+        setAvatarOpen(false);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setAvatarOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [avatarOpen]);
 
   const navItems =
     accountType === "patient"
       ? [
-          { href: "/", label: "Home", icon: Activity },
-          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
-          { href: "/profile", label: "My Health", icon: UserRound },
-          { href: "/travel-kit", label: "Emergency Card", icon: ShieldAlert },
-          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
-          { href: "/care-network", label: "Find Hospitals", icon: MapPin },
-          ...(workspaceToken ? [{ href: "/workspace", label: "My Calendar & Docs", icon: Layers }] : []),
+          { href: "/", label: t.nav.overview || "Home", icon: Activity },
+          { href: "/health-card", label: "QR Health Card", icon: QrCode },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/profile", label: t.nav.profile || "My Health", icon: UserRound },
+          { href: "/travel-kit", label: t.nav.travelAid || "Emergency Card", icon: ShieldAlert },
+          { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
+          { href: "/care-network", label: t.nav.careNetwork || "Find Hospitals", icon: MapPin },
+          ...(workspaceToken ? [{ href: "/workspace", label: t.nav.workspace || "Calendar & Docs", icon: Layers }] : []),
         ]
       : accountType === "hospital"
       ? [
-          { href: "/", label: "Hospital Center", icon: Activity },
-          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
+          { href: "/", label: t.nav.overview || "Hospital Center", icon: Activity },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
           { href: "/patients", label: "Patients", icon: UsersRound },
-          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
-          { href: "/clinical", label: "Records & Check-in", icon: ClipboardList },
-          { href: "/care-network", label: "Care Network", icon: MapPin },
-          { href: "/profile", label: "Facility Profile", icon: UserRound },
-          ...(workspaceToken ? [{ href: "/workspace", label: "Staff Calendar & Docs", icon: Layers }] : []),
+          { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
+          { href: "/clinical", label: t.nav.clinical || "Records & Check-in", icon: ClipboardList },
+          { href: "/care-network", label: t.nav.careNetwork || "Care Network", icon: MapPin },
+          { href: "/health-card", label: "QR Health Card", icon: QrCode },
+          { href: "/profile", label: t.nav.profile || "Facility Profile", icon: UserRound },
+          ...(workspaceToken ? [{ href: "/workspace", label: t.nav.workspace || "Staff Calendar & Docs", icon: Layers }] : []),
         ]
       : [
-          { href: "/", label: "Doctor Desk", icon: Activity },
-          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
+          { href: "/", label: t.nav.overview || "Doctor Desk", icon: Activity },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
           { href: "/patients", label: "Patients", icon: UsersRound },
-          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
-          { href: "/clinical", label: "Medical Records", icon: ClipboardList },
-          { href: "/care-network", label: "Find Hospitals", icon: MapPin },
-          { href: "/profile", label: "My Profile", icon: UserRound },
-          ...(workspaceToken ? [{ href: "/workspace", label: "Calendar & Docs", icon: Layers }] : []),
+          { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
+          { href: "/clinical", label: t.nav.clinical || "Medical Records", icon: ClipboardList },
+          { href: "/care-network", label: t.nav.careNetwork || "Find Hospitals", icon: MapPin },
+          { href: "/health-card", label: "QR Health Card", icon: QrCode },
+          { href: "/profile", label: t.nav.profile || "My Profile", icon: UserRound },
+          ...(workspaceToken ? [{ href: "/workspace", label: t.nav.workspace || "Calendar & Docs", icon: Layers }] : []),
+        ];
+
+  const mobileTabItems =
+    accountType === "patient"
+      ? [
+          { href: "/", label: "Home", icon: Activity },
+          { href: "/health-card", label: "Card QR", icon: QrCode },
+          { href: "/assistant", label: "Voice", icon: Sparkles },
+          { href: "/care-network", label: "Hospitals", icon: MapPin },
+          { href: "/profile", label: "Profile", icon: UserRound },
+        ]
+      : [
+          { href: "/", label: "Home", icon: Activity },
+          { href: "/patients", label: "Patients", icon: UsersRound },
+          { href: "/assistant", label: "Voice", icon: Sparkles },
+          { href: "/scheduling", label: "Visits", icon: CalendarClock },
+          { href: "/profile", label: "Profile", icon: UserRound },
         ];
 
   const activeNav =
     navItems.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href))) ??
-    navItems[0];
+    (pathname.startsWith("/legal") ? { href: "/legal", label: "Policies", icon: FileText } : navItems[0]);
 
   const userDisplay =
     accountUser?.displayName ||
@@ -94,14 +147,16 @@ export function AppShell({ children }: { children: ReactNode }) {
     accountUser?.username ||
     "MediCard User";
 
+  const userEmail = firebaseUser?.email || accountUser?.username || "Signed in";
+
   const portalLabel =
     accountType === "patient"
       ? "Patient Care"
       : accountType === "hospital"
-      ? "Hospital Center"
-      : "Doctor Desk";
+      ? t.status.hospitalPortal || "Hospital Center"
+      : t.status.doctorPortal || "Doctor Desk";
 
-  const userSubtext = `${portalLabel} · ${firebaseUser?.email || accountUser?.username || "Active"}`;
+  const userSubtext = `${portalLabel} · ${userEmail}`;
 
   const initials =
     userDisplay
@@ -112,26 +167,52 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const openWorkflowCount = workflows.filter((w) => w.status !== "completed").length;
 
+  function promptDeleteAccount() {
+    setAvatarOpen(false);
+    requestConfirm({
+      title: "Delete your MediCard account?",
+      description:
+        "This permanently removes your profile, health survey, saved chat history, and offline records on this device. This action cannot be undone.",
+      confirmLabel: "Delete Account",
+      tone: "danger",
+      onConfirm: async () => {
+        await deleteAccount();
+      },
+    });
+  }
+
   return (
     <main className="app-shell" data-portal={accountType}>
-      <aside className="sidebar">
-        <Link className="brand" href="/">
-          <span className="brand-mark" aria-hidden="true">
-            <Activity size={17} />
-          </span>
-          <span className="brand-text-stack">
-            <span>MediCard</span>
-            <small className="brand-portal-sub">{portalLabel}</small>
-          </span>
-        </Link>
+      {mobileMenuOpen && (
+        <div
+          className="mobile-drawer-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
-        <div className="workspace-label">
-          {accountType === "patient"
-            ? "Your Care"
-            : accountType === "hospital"
-            ? "Facility Desk"
-            : "Clinical Desk"}
+      <aside className={`sidebar ${mobileMenuOpen ? "mobile-open" : ""}`}>
+        <div className="sidebar-brand-row">
+          <Link className="brand" href="/">
+            <span className="brand-mark" aria-hidden="true">
+              <Activity size={17} />
+            </span>
+            <span className="brand-text-stack">
+              <span>MediCard</span>
+              <small className="brand-portal-sub">{portalLabel}</small>
+            </span>
+          </Link>
+          <button
+            type="button"
+            className="mobile-drawer-close"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <X size={18} />
+          </button>
         </div>
+
+        <div className="workspace-label">{t.nav.workspaceLabel || "Your Care"}</div>
         <nav className="nav-links" aria-label="Main navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -155,6 +236,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="sidebar-bottom">
+          <div className="sidebar-legal-links">
+            <Link href="/legal?tab=terms">Terms</Link>
+            <span>·</span>
+            <Link href="/legal?tab=privacy">Privacy</Link>
+          </div>
           <Link href="/profile" className="security-status security-status-link">
             <b>{userDisplay}</b>
             <small>{userSubtext}</small>
@@ -168,8 +254,18 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <section className="main-content">
         <header className="topbar">
-          <div className="breadcrumbs" aria-label="Breadcrumb">
-            MediCard <span>/</span> <b>{activeNav.label}</b>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+            >
+              <Menu size={20} />
+            </button>
+            <div className="breadcrumbs" aria-label="Breadcrumb">
+              MediCard <span>/</span> <b>{activeNav.label}</b>
+            </div>
           </div>
 
           <div className="topbar-actions">
@@ -218,14 +314,111 @@ export function AppShell({ children }: { children: ReactNode }) {
                 ? t.status.online
                 : t.status.offline}
             </span>
-            <Link
-              href="/profile"
-              className="avatar"
-              title={`${userDisplay} (${portalLabel})`}
-              aria-label={`${t.nav.profile}: ${userDisplay}`}
-            >
-              {initials}
-            </Link>
+
+            {/* Google-style Profile Avatar Menu */}
+            <div className="avatar-menu-wrap" ref={avatarMenuRef}>
+              <button
+                type="button"
+                className={`avatar avatar-btn ${avatarOpen ? "open" : ""}`}
+                title={`${userDisplay} (${portalLabel})`}
+                aria-label={`${t.nav.profile}: ${userDisplay}`}
+                aria-expanded={avatarOpen}
+                aria-haspopup="menu"
+                onClick={() => setAvatarOpen((o) => !o)}
+              >
+                {initials}
+              </button>
+
+              {avatarOpen && (
+                <div className="avatar-popover" role="menu" aria-label="Account menu">
+                  <div className="avatar-pop-header">
+                    <div className="avatar-pop-circle" aria-hidden="true">
+                      {initials}
+                    </div>
+                    <div className="avatar-pop-identity">
+                      <b>{userDisplay}</b>
+                      <small>{userEmail}</small>
+                      <span className="avatar-role-pill">{portalLabel}</span>
+                    </div>
+                  </div>
+
+                  <div className="avatar-pop-group">
+                    <Link
+                      href="/health-card"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => setAvatarOpen(false)}
+                    >
+                      <QrCode size={16} />
+                      <span>My QR Health Card</span>
+                    </Link>
+                    <Link
+                      href="/profile"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => setAvatarOpen(false)}
+                    >
+                      <UserRound size={16} />
+                      <span>{t.nav.profile || "Manage Profile & Health"}</span>
+                    </Link>
+                    <Link
+                      href="/assistant"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => setAvatarOpen(false)}
+                    >
+                      <Sparkles size={16} />
+                      <span>Voice &amp; Assistant</span>
+                    </Link>
+                  </div>
+
+                  <div className="avatar-pop-group">
+                    <Link
+                      href="/legal?tab=terms"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => setAvatarOpen(false)}
+                    >
+                      <FileText size={16} />
+                      <span>Terms of Service</span>
+                    </Link>
+                    <Link
+                      href="/legal?tab=privacy"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => setAvatarOpen(false)}
+                    >
+                      <ShieldCheck size={16} />
+                      <span>Privacy Policy</span>
+                    </Link>
+                  </div>
+
+                  <div className="avatar-pop-group avatar-pop-actions">
+                    <button
+                      type="button"
+                      className="avatar-pop-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setAvatarOpen(false);
+                        void signOut();
+                      }}
+                    >
+                      <LogOut size={16} />
+                      <span>{t.nav.signOut}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="avatar-pop-item danger"
+                      role="menuitem"
+                      onClick={promptDeleteAccount}
+                    >
+                      <Trash2 size={16} />
+                      <span>Delete Account</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -247,11 +440,38 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
 
           <footer className="page-footer">
-            <span>MediCard · {portalLabel} workspace</span>
-            <span>All 22 Indian languages supported</span>
+            <span>MediCard · {portalLabel}</span>
+            <span className="footer-links-row">
+              <Link href="/legal?tab=terms">Terms</Link>
+              <span>·</span>
+              <Link href="/legal?tab=privacy">Privacy</Link>
+              <span>·</span>
+              <span>22 Indian languages</span>
+            </span>
           </footer>
         </div>
       </section>
+
+      {/* Sticky Mobile Bottom Tab Bar */}
+      <nav className="mobile-bottom-nav" aria-label="Quick mobile navigation">
+        {mobileTabItems.map((item) => {
+          const Icon = item.icon;
+          const isActive =
+            item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`mobile-tab-link ${isActive ? "active" : ""}`}
+              aria-current={isActive ? "page" : undefined}
+            >
+              <Icon size={19} />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
       <OfflineBanner
         pendingSyncCount={pendingSyncCount}
         syncMessage={syncMessage}

@@ -609,6 +609,15 @@ export function countSqlUsers(): number {
   return getPolyglot().postgres.users.size;
 }
 
+export function deleteSqlUser(username: string): boolean {
+  const normalized = username.trim().toLowerCase();
+  const pg = getPolyglot().postgres;
+  if (!pg.users.has(normalized)) return false;
+  pg.users.delete(normalized);
+  persistPolyglot();
+  return true;
+}
+
 export interface CareTeamPatientSummary {
   id: string;
   username: string;

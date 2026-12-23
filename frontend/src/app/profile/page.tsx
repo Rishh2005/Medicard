@@ -4,6 +4,7 @@ import {
   Building2,
   CheckCircle2,
   Copy,
+  FileText,
   Globe2,
   HeartPulse,
   KeyRound,
@@ -11,9 +12,11 @@ import {
   MapPin,
   Phone,
   Plus,
+  QrCode,
   Save,
   ShieldCheck,
   Stethoscope,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import Link from "next/link";
@@ -49,6 +52,8 @@ export default function ProfilePage() {
     preferredLanguage,
     setPreferredLanguage,
     saveFullProfile,
+    requestConfirm,
+    deleteAccount,
   } = useMediCard();
 
   const t = getTranslations(preferredLanguage);
@@ -413,6 +418,24 @@ export default function ProfilePage() {
             </span>
           )}
         </div>
+      </section>
+
+      {/* Quick QR Health Card Banner */}
+      <section className="panel profile-qr-banner">
+        <div className="profile-qr-banner-info">
+          <div className="icon-tile">
+            <QrCode size={22} />
+          </div>
+          <div>
+            <h3>My Hospital QR Health Card</h3>
+            <p className="muted">
+              Show your blood group, allergies, daily medicines, and emergency contact as a scannable card—works offline too.
+            </p>
+          </div>
+        </div>
+        <Link href="/health-card" className="primary-button">
+          <QrCode size={16} /> Open QR Card
+        </Link>
       </section>
 
       {savedBanner && (
@@ -950,6 +973,63 @@ export default function ProfilePage() {
           </button>
         </div>
       </form>
+
+      {/* Terms of Service, Privacy Policy & Account Deletion */}
+      <section className="panel profile-section" id="legal-and-account">
+        <div className="section-heading">
+          <ShieldCheck size={16} aria-hidden="true" />
+          <div>
+            <h2>Policies &amp; Account Controls</h2>
+            <p className="muted">
+              Review how MediCard protects your privacy or manage your account permanently.
+            </p>
+          </div>
+        </div>
+
+        <div className="profile-legal-grid">
+          <Link href="/legal?tab=terms" className="profile-legal-link">
+            <FileText size={18} />
+            <div>
+              <b>Terms of Service</b>
+              <small>Simple rules for safe use of MediCard and emergency guidance.</small>
+            </div>
+          </Link>
+          <Link href="/legal?tab=privacy" className="profile-legal-link">
+            <ShieldCheck size={18} />
+            <div>
+              <b>Privacy Policy</b>
+              <small>How your health details, QR card, and offline data stay private.</small>
+            </div>
+          </Link>
+        </div>
+
+        <div className="danger-zone-box" id="danger-zone">
+          <div>
+            <h3>Delete Account</h3>
+            <p className="muted">
+              Permanently remove your MediCard profile, saved health survey, chat history, and offline copies from this device.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="danger-outline-btn"
+            onClick={() =>
+              requestConfirm({
+                title: "Delete your MediCard account?",
+                description:
+                  "This permanently removes your profile, health survey, saved chat history, and offline device copies. This action cannot be undone.",
+                confirmLabel: "Yes, Delete Account",
+                tone: "danger",
+                onConfirm: async () => {
+                  await deleteAccount();
+                },
+              })
+            }
+          >
+            <Trash2 size={15} /> Delete Account
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

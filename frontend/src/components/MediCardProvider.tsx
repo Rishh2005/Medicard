@@ -1,6 +1,7 @@
 "use client";
 
-import { User } from "firebase/auth";
+import { deleteUser, User } from "firebase/auth";
+import { deleteDoc, doc } from "firebase/firestore";
 import { Activity } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -29,6 +30,7 @@ import {
   CareWorkflowRecord,
   createCareWorkflow,
   createWorkspaceLink,
+  db,
   ensureUserProfile,
   getUserProfile,
   googleSignIn,
@@ -163,6 +165,76 @@ interface MediCardContextValue {
   handleWorkspaceAuthExpired: () => void;
   reconnectGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+}
+
+const SESSION_STORAGE_KEY = "medicard:session";
+const PROFILE_SNAPSHOT_KEY = "medicard:profile:snapshot";
+
+interface SavedSession {
+  token: string;
+  user: AuthAccountSummary;
+}
+
+function saveLocalSession(token: string, user: AuthAccountSummary): void {
+  if (typeof window === "undefined") return;
+  try {
+    const payload: SavedSession = { token, user };
+    window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readLocalSession(): SavedSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedSession;
+    if (parsed?.token && parsed?.user?.username) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function clearLocalSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function saveProfileSnapshot(profile: UserProfileFields, displayName?: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PROFILE_SNAPSHOT_KEY,
+      JSON.stringify({ ...profile, ...(displayName ? { displayName } : {}) })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearAccountLocalCaches(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    window.localStorage.removeItem(PROFILE_SNAPSHOT_KEY);
+    window.localStorage.removeItem("medicard:chat:history");
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith("medicard:fitness:")) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage failures
+  }
 }
 
 const MediCardContext = createContext<MediCardContextValue | null>(null);
@@ -255,6 +327,72 @@ export function MediCardProvider({
 
   useEffect(() => {
     setPendingSyncCount(getOfflineQueue().length);
+  }, []);
+
+  // Restore saved session immediately so returning users avoid repeated logins
+  useEffect(() => {
+    const saved = readLocalSession();
+    if (!saved) return;
+    setAccountUser(saved.user);
+    setClinicalToken(saved.token);
+    if (saved.user.profile) {
+      setUserProfile(saved.user.profile);
+      if (saved.user.profile.preferredLanguage && isValidLanguage(saved.user.profile.preferredLanguage)) {
+        setPreferredLanguageState(saved.user.profile.preferredLanguage as AppLanguage);
+      }
+    } else {
+      setUserProfile({ accountType: saved.user.accountType || "patient" });
+    }
+    setNeedsAuth(false);
+    setIsCheckingAuth(false);
+
+    if (typeof navigator === "undefined" || navigator.onLine) {
+      void fetch("/api/v1/profile", {
+        headers: { Authorization: `Bearer ${saved.token}` },
+        cache: "no-store",
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            clearLocalSession();
+            setClinicalToken("");
+            setAccountUser(null);
+            setUserProfile(null);
+            if (!firebaseUser) setNeedsAuth(true);
+            return;
+          }
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            displayName?: string;
+            accountType?: AccountPortalType;
+            profile?: UserProfileFields;
+          };
+          const mergedProfile: UserProfileFields = {
+            ...saved.user.profile,
+            ...data.profile,
+            accountType: data.accountType || saved.user.accountType || "patient",
+          };
+          const mergedUser: AuthAccountSummary = {
+            ...saved.user,
+            displayName: data.displayName || saved.user.displayName,
+            accountType: mergedProfile.accountType || "patient",
+            profile: mergedProfile,
+          };
+          setAccountUser(mergedUser);
+          setUserProfile(mergedProfile);
+          saveLocalSession(saved.token, mergedUser);
+          saveProfileSnapshot(mergedProfile, mergedUser.displayName);
+          if (
+            mergedProfile.preferredLanguage &&
+            isValidLanguage(mergedProfile.preferredLanguage)
+          ) {
+            setPreferredLanguageState(mergedProfile.preferredLanguage as AppLanguage);
+          }
+        })
+        .catch(() => {
+          // Offline or temporary network issue: keep restored session active
+        });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -389,6 +527,7 @@ export function MediCardProvider({
     (profile: UserProfileFields | null) => {
       if (!profile) return;
       setUserProfile(profile);
+      saveProfileSnapshot(profile);
       if (profile.preferredLanguage && isValidLanguage(profile.preferredLanguage)) {
         setPreferredLanguage(profile.preferredLanguage as AppLanguage);
       }
@@ -471,16 +610,21 @@ export function MediCardProvider({
       }
 
       setUserProfile(nextProfile);
-      setAccountUser((prev) =>
-        prev
-          ? {
-              ...prev,
-              displayName: patch.displayName?.trim() || prev.displayName,
-              accountType: accountTypeResolved,
-              profile: nextProfile,
-            }
-          : prev
-      );
+      const nextDisplay = patch.displayName?.trim() || accountUser?.displayName || firebaseUser?.displayName || "";
+      saveProfileSnapshot(nextProfile, nextDisplay);
+      setAccountUser((prev) => {
+        if (!prev) return prev;
+        const updatedUser: AuthAccountSummary = {
+          ...prev,
+          displayName: patch.displayName?.trim() || prev.displayName,
+          accountType: accountTypeResolved,
+          profile: nextProfile,
+        };
+        if (clinicalTokenRef.current) {
+          saveLocalSession(clinicalTokenRef.current, updatedUser);
+        }
+        return updatedUser;
+      });
       if (patch.preferredLanguage && isValidLanguage(patch.preferredLanguage)) {
         setPreferredLanguage(patch.preferredLanguage as AppLanguage);
       }
@@ -510,7 +654,8 @@ export function MediCardProvider({
       () => {
         setFirebaseUser(null);
         setWorkspaceToken(null);
-        setNeedsAuth(!clinicalTokenRef.current);
+        const hasSavedSession = Boolean(clinicalTokenRef.current || readLocalSession());
+        setNeedsAuth(!hasSavedSession);
         setIsCheckingAuth(false);
       }
     );
@@ -588,22 +733,33 @@ export function MediCardProvider({
   );
 
   function handleAccountSuccess(token: string, user: AuthAccountSummary) {
+    const initialProfile = user.profile ?? { accountType: user.accountType || "patient" };
     setAccountUser(user);
-    setUserProfile(user.profile ?? { accountType: user.accountType || "patient" });
+    setUserProfile(initialProfile);
     setClinicalToken(token);
     setNeedsAuth(false);
     setIsCheckingAuth(false);
     setAuthNotice(null);
     setGlobalError("");
+    setSurveyDismissed(false);
+    saveLocalSession(token, { ...user, profile: initialProfile });
+    saveProfileSnapshot(initialProfile, user.displayName);
     if (user.profile?.preferredLanguage && isValidLanguage(user.profile.preferredLanguage)) {
       setPreferredLanguage(user.profile.preferredLanguage as AppLanguage);
     }
     void fetchServerProfile(token)
       .then((res) => {
         if (!res) return;
-        applyLoadedProfile({
+        const mergedProfile: UserProfileFields = {
           ...res.profile,
           accountType: res.accountType || user.accountType || "patient",
+        };
+        applyLoadedProfile(mergedProfile);
+        saveLocalSession(token, {
+          ...user,
+          displayName: res.displayName || user.displayName,
+          accountType: mergedProfile.accountType || "patient",
+          profile: mergedProfile,
         });
       })
       .catch(() => {
@@ -789,6 +945,7 @@ export function MediCardProvider({
   const signOut = useCallback(async () => {
     await logout();
     clearOfflineWorkspaceCache();
+    clearLocalSession();
     setPendingSyncCount(0);
     setSyncMessage("");
     setFirebaseUser(null);
@@ -807,7 +964,62 @@ export function MediCardProvider({
     setGlobalError("");
   }, []);
 
-  const isPublicOfflineRoute = pathname === "/offline" || pathname === "/travel-kit";
+  const deleteAccount = useCallback(async () => {
+    const token = clinicalTokenRef.current;
+    if (token && (typeof navigator === "undefined" || navigator.onLine)) {
+      const res = await fetch("/api/v1/profile", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!res.ok && res.status !== 404 && res.status !== 401) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; detail?: string };
+        throw new Error(data.error || data.detail || "Could not delete your account right now.");
+      }
+    }
+
+    if (firebaseUser) {
+      try {
+        await deleteDoc(doc(db, "users", firebaseUser.uid));
+      } catch {
+        // Ignore if profile doc does not exist or offline
+      }
+      try {
+        await deleteUser(firebaseUser);
+      } catch (err) {
+        const code = (err as { code?: string })?.code || "";
+        if (code === "auth/requires-recent-login") {
+          throw new Error(
+            "For your security, please sign out, sign in again, and then delete your account."
+          );
+        }
+        // Ignore other non-fatal errors if account already removed server-side
+      }
+    }
+
+    clearOfflineWorkspaceCache();
+    clearAccountLocalCaches();
+    await logout().catch(() => undefined);
+    setPendingSyncCount(0);
+    setSyncMessage("");
+    setFirebaseUser(null);
+    setAccountUser(null);
+    setUserProfile(null);
+    setWorkspaceToken(null);
+    setClinicalToken("");
+    setNeedsAuth(true);
+    setWorkflows([]);
+    setWorkspaceLinks([]);
+    setSelectedFacility(null);
+    setActiveRoute(null);
+    setAiTurns([]);
+    setAiInteractionId(null);
+    setSurveyDismissed(false);
+    setGlobalError("");
+  }, [firebaseUser]);
+
+  const isPublicOfflineRoute =
+    pathname === "/offline" || pathname === "/travel-kit" || pathname === "/legal";
   const accountType: AccountPortalType =
     userProfile?.accountType || accountUser?.accountType || "patient";
 
@@ -894,6 +1106,7 @@ export function MediCardProvider({
     handleWorkspaceAuthExpired,
     reconnectGoogle: () => handleGoogleLogin(accountType),
     signOut,
+    deleteAccount,
   };
 
   if (isCheckingAuth && !isPublicOfflineRoute) {

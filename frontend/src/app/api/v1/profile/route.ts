@@ -3,6 +3,7 @@ import { verifyBearerScope } from "@/lib/server/auth";
 import {
   AccountType,
   cassandraWriteEvent,
+  deleteSqlUser,
   findSqlUser,
   PatientHealthSurvey,
   redisSet,
@@ -213,6 +214,32 @@ export async function PUT(request: NextRequest) {
 
   return NextResponse.json(
     { user: toPublicSqlUser(updated) },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export async function DELETE(request: NextRequest) {
+  const { auth, error } = verifyBearerScope(request, "records:read");
+  if (error) return error;
+
+  const existing = findSqlUser(auth.user);
+  if (!existing) {
+    return NextResponse.json(
+      { deleted: true, message: "No local server account found; cloud session cleared." },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  deleteSqlUser(auth.user);
+  cassandraWriteEvent({
+    partitionKey: "profile-events",
+    eventType: "ACCOUNT_DELETED",
+    actor: existing.username,
+    payload: { accountType: existing.accountType },
+  });
+
+  return NextResponse.json(
+    { deleted: true, message: "Your MediCard account has been permanently deleted." },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );
 }

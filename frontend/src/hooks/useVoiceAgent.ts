@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
 import type { AppLanguage } from "@/lib/i18n/languages";
+import { runLocalVoiceBrain } from "@/lib/offlineAssistant";
 import type { AgentAction } from "@/lib/server/voiceAgent";
 
 export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
@@ -59,6 +60,21 @@ export function toSpeechLocale(code?: string): string {
   return SPEECH_LANG_MAP[code.toLowerCase()] || `${code}-IN`;
 }
 
+function pickBestVoice(langCode: string): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const target = toSpeechLocale(langCode).toLowerCase();
+  const base = target.split("-")[0];
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(base)) ||
+    voices.find((v) => v.lang.toLowerCase().includes("en-in")) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
+    null
+  );
+}
+
 export function useVoiceAgent() {
   const router = useRouter();
   const {
@@ -83,6 +99,7 @@ export function useVoiceAgent() {
   );
   const [statusNote, setStatusNote] = useState("");
   const [actionToast, setActionToast] = useState("");
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
 
   const liveCallRef = useRef(false);
   const mutedRef = useRef(false);
@@ -93,8 +110,8 @@ export function useVoiceAgent() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
-  const speakingMsgIdRef = useRef<string | null>(null);
-  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const isSendingRef = useRef(false);
+  const restartTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     liveCallRef.current = liveCallActive;
@@ -112,11 +129,39 @@ export function useVoiceAgent() {
     messagesRef.current = messages;
   }, [messages]);
 
+  // Persist recent chat locally so offline & returning users keep their conversation
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("medicard:chat:history");
+      if (saved) {
+        const parsed = JSON.parse(saved) as UnifiedChatMessage[];
+        if (Array.isArray(parsed)) setMessages(parsed.slice(-24));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("medicard:chat:history", JSON.stringify(messages.slice(-24)));
+    } catch {
+      // ignore
+    }
+  }, [messages]);
+
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
   const showToast = useCallback((text: string) => {
     setActionToast(text);
     window.setTimeout(() => {
       setActionToast((prev) => (prev === text ? "" : prev));
-    }, 3600);
+    }, 3400);
   }, []);
 
   const stopStream = useCallback(() => {
@@ -130,19 +175,23 @@ export function useVoiceAgent() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-    speakingMsgIdRef.current = null;
     setSpeakingMsgId(null);
     setVoiceState((prev) => (prev === "speaking" ? "idle" : prev));
   }, []);
 
   const stopListening = useCallback(() => {
+    clearRestartTimer();
     if (recognitionRef.current) {
+      const rec = recognitionRef.current;
+      recognitionRef.current = null;
+      rec.onend = null;
+      rec.onerror = null;
+      rec.onresult = null;
       try {
-        recognitionRef.current.abort();
+        rec.abort();
       } catch {
         // ignore
       }
-      recognitionRef.current = null;
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       try {
@@ -153,24 +202,26 @@ export function useVoiceAgent() {
     }
     stopStream();
     setVoiceState((prev) => (prev === "listening" ? "idle" : prev));
-  }, [stopStream]);
+  }, [clearRestartTimer, stopStream]);
 
   const endLiveCall = useCallback(() => {
     liveCallRef.current = false;
     setLiveCallActive(false);
     setLiveTranscript("");
     setStatusNote("");
+    clearRestartTimer();
     stopListening();
     stopSpeaking();
-  }, [stopListening, stopSpeaking]);
+  }, [clearRestartTimer, stopListening, stopSpeaking]);
 
   useEffect(() => {
     return () => {
       liveCallRef.current = false;
+      clearRestartTimer();
       stopListening();
       stopSpeaking();
     };
-  }, [stopListening, stopSpeaking]);
+  }, [clearRestartTimer, stopListening, stopSpeaking]);
 
   const speak = useCallback(
     (text: string, langCode?: string, msgId?: string, onFinished?: () => void) => {
@@ -179,37 +230,38 @@ export function useVoiceAgent() {
         return;
       }
       window.speechSynthesis.cancel();
-      const cleaned = text.replace(/\*\*/g, "").replace(/[•#]/g, " ").trim();
+      const cleaned = text.replace(/\*\*/g, "").replace(/[•#]/g, " ").trim().slice(0, 420);
       if (!cleaned) {
         onFinished?.();
         return;
       }
       const utter = new SpeechSynthesisUtterance(cleaned);
-      utter.lang = toSpeechLocale(langCode || preferredLanguage);
-      utter.rate = 0.92;
-      if (msgId) {
-        speakingMsgIdRef.current = msgId;
-        setSpeakingMsgId(msgId);
-      }
+      const chosenLang = langCode || preferredLanguage;
+      utter.lang = toSpeechLocale(chosenLang);
+      const voice = pickBestVoice(chosenLang);
+      if (voice) utter.voice = voice;
+      utter.rate = 0.96;
+      utter.pitch = 1.0;
+
+      if (msgId) setSpeakingMsgId(msgId);
       setVoiceState("speaking");
-      utter.onend = () => {
-        speakingMsgIdRef.current = null;
+
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
         setSpeakingMsgId(null);
         setVoiceState("idle");
         onFinished?.();
       };
-      utter.onerror = () => {
-        speakingMsgIdRef.current = null;
-        setSpeakingMsgId(null);
-        setVoiceState("idle");
-        onFinished?.();
-      };
+      utter.onend = finish;
+      utter.onerror = finish;
+
       window.speechSynthesis.speak(utter);
     },
     [preferredLanguage]
   );
 
-  // Instant safe actions execute automatically; sensitive ones show a Confirm pill
   const applyAutoActions = useCallback(
     (actions: AgentAction[]) => {
       for (const action of actions) {
@@ -250,7 +302,7 @@ export function useVoiceAgent() {
               [action.field]: action.value,
             },
           });
-          showToast(`Updated: ${action.label}`);
+          showToast(`Saved: ${action.label}`);
         } else if (action.type === "create_ticket") {
           const res = await fetch("/api/ai/actions", {
             method: "POST",
@@ -266,7 +318,7 @@ export function useVoiceAgent() {
             }),
           });
           if (!res.ok) throw new Error("Could not send request.");
-          showToast("Help request sent to our care team!");
+          showToast("Help request sent!");
         } else if (action.type === "create_refund") {
           const res = await fetch("/api/ai/actions", {
             method: "POST",
@@ -281,8 +333,8 @@ export function useVoiceAgent() {
               },
             }),
           });
-          if (!res.ok) throw new Error("Could not submit refund request.");
-          showToast(`Refund request submitted (${action.currency} ${action.amount})`);
+          if (!res.ok) throw new Error("Could not submit refund.");
+          showToast(`Refund requested (${action.currency} ${action.amount})`);
         } else if (action.type === "navigate") {
           router.push(action.path);
           showToast(action.label);
@@ -302,8 +354,20 @@ export function useVoiceAgent() {
     [accountType, clinicalToken, router, saveFullProfile, showToast, signOut, userProfile, workspaceToken]
   );
 
-  // Forward-declared ref for hands-free loop recursion
   const startListeningRef = useRef<(() => void) | null>(null);
+
+  const scheduleNextListen = useCallback(
+    (delayMs = 220) => {
+      clearRestartTimer();
+      if (!liveCallRef.current) return;
+      restartTimerRef.current = window.setTimeout(() => {
+        if (liveCallRef.current && !isSendingRef.current) {
+          startListeningRef.current?.();
+        }
+      }, delayMs);
+    },
+    [clearRestartTimer]
+  );
 
   const sendMessage = useCallback(
     async (
@@ -311,17 +375,63 @@ export function useVoiceAgent() {
       opts?: { speakReply?: boolean; overrideMode?: "chat" | "translate"; overrideTarget?: AppLanguage }
     ) => {
       const text = rawText.trim();
-      if (!text) return;
+      if (!text || isSendingRef.current) return;
+      isSendingRef.current = true;
 
       const activeMode = opts?.overrideMode || modeRef.current;
       const activeTarget = opts?.overrideTarget || targetLangRef.current;
       const shouldSpeak = opts?.speakReply ?? liveCallRef.current;
+      const isOnlineNow = typeof navigator === "undefined" ? true : navigator.onLine;
 
       const userId = `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setMessages((prev) => [...prev, { id: userId, role: "user", text, mode: activeMode }]);
       setLiveTranscript("");
+
+      // STEP 1: Zero-lag local brain (instant response < 10ms, works 100% offline!)
+      const localHit = runLocalVoiceBrain({
+        message: text,
+        portal: accountType,
+        mode: activeMode,
+        preferredLanguage,
+        targetLang: activeTarget,
+        health: userProfile?.healthSurvey,
+        offlineOnly: !isOnlineNow,
+      });
+
+      if (localHit.matched) {
+        const assistantId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: assistantId,
+            role: "assistant",
+            text: localHit.reply,
+            speakLang: localHit.speakLang || preferredLanguage,
+            actions: localHit.actions,
+            confirmedIndexes: [],
+            mode: activeMode,
+          },
+        ]);
+        applyAutoActions(localHit.actions);
+        setStatusNote("");
+        isSendingRef.current = false;
+
+        if (shouldSpeak) {
+          speak(localHit.spokenReply, localHit.speakLang || preferredLanguage, assistantId, () => {
+            scheduleNextListen(220);
+          });
+        } else {
+          setVoiceState("idle");
+        }
+        return;
+      }
+
+      // STEP 2: Online Groq / Gemini response with fast timeout so live voice never stalls
       setVoiceState("thinking");
       setStatusNote(activeMode === "translate" ? "Translating…" : "Thinking…");
+
+      const controller = new AbortController();
+      const abortTimer = window.setTimeout(() => controller.abort(), 11000);
 
       try {
         const history = messagesRef.current.slice(-6).map((m) => ({
@@ -342,6 +452,7 @@ export function useVoiceAgent() {
             health: userProfile?.healthSurvey,
             history,
           }),
+          signal: controller.signal,
           cache: "no-store",
         });
 
@@ -353,12 +464,10 @@ export function useVoiceAgent() {
           error?: string;
         };
 
-        if (!res.ok) {
-          throw new Error(data.error || "Could not process right now.");
-        }
+        if (!res.ok) throw new Error(data.error || "Busy right now.");
 
         const actions = data.actions || [];
-        const replyText = data.reply || "I am here to help. What would you like to do next?";
+        const replyText = data.reply || "How can I help next?";
         const assistantId = `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
         setMessages((prev) => [
@@ -374,69 +483,59 @@ export function useVoiceAgent() {
           },
         ]);
 
-        // Run instant safe actions automatically
         applyAutoActions(actions);
         setStatusNote("");
+        isSendingRef.current = false;
 
         if (shouldSpeak) {
-          speak(
-            data.spokenReply || replyText,
-            data.speakLang || preferredLanguage,
-            assistantId,
-            () => {
-              if (liveCallRef.current && startListeningRef.current) {
-                window.setTimeout(() => {
-                  if (liveCallRef.current) startListeningRef.current?.();
-                }, 280);
-              }
-            }
-          );
+          speak(data.spokenReply || replyText, data.speakLang || preferredLanguage, assistantId, () => {
+            scheduleNextListen(220);
+          });
         } else {
           setVoiceState("idle");
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Connection issue. Please try again.";
-        setStatusNote(msg);
-        setVoiceState("idle");
-        if (liveCallRef.current) {
-          window.setTimeout(() => {
-            if (liveCallRef.current) startListeningRef.current?.();
-          }, 1200);
+      } catch {
+        const offlineMsg =
+          "I couldn't reach the server right now, so I switched to offline mode. I can still open your QR Health Card, read your blood group or allergies, switch languages, and translate emergency phrases.";
+        const assistantId = `a_${Date.now()}`;
+        setMessages((prev) => [
+          ...prev,
+          { id: assistantId, role: "assistant", text: offlineMsg, mode: activeMode },
+        ]);
+        setStatusNote("");
+        isSendingRef.current = false;
+        if (shouldSpeak) {
+          speak(offlineMsg, preferredLanguage, assistantId, () => scheduleNextListen(450));
+        } else {
+          setVoiceState("idle");
         }
+      } finally {
+        window.clearTimeout(abortTimer);
       }
     },
-    [accountType, applyAutoActions, preferredLanguage, speak, userProfile]
+    [accountType, applyAutoActions, preferredLanguage, scheduleNextListen, speak, userProfile]
   );
 
   const uploadWhisperAudio = useCallback(
     async (blob: Blob) => {
       setVoiceState("thinking");
-      setStatusNote("Understanding your voice…");
+      setStatusNote("Listening complete…");
       try {
         const form = new FormData();
         form.append("audio", blob, "speech.webm");
         form.append("sourceLang", preferredLanguage);
         form.append("targetLang", modeRef.current === "translate" ? targetLangRef.current : preferredLanguage);
 
-        const res = await fetch("/api/ai/voice", {
-          method: "POST",
-          body: form,
-          cache: "no-store",
-        });
-        const data = (await res.json()) as {
-          transcript?: string;
-          fallback?: string;
-          error?: string;
-        };
-
+        const res = await fetch("/api/ai/voice", { method: "POST", body: form, cache: "no-store" });
+        const data = (await res.json()) as { transcript?: string; error?: string };
         if (data.transcript) {
-          await sendMessage(data.transcript, { speakReply: liveCallRef.current });
+          await sendMessage(data.transcript, { speakReply: true });
           return;
         }
-        setStatusNote(data.error || "Could not hear clearly. Please try again.");
+        setStatusNote(data.error || "Could not hear clearly.");
         setVoiceState("idle");
       } catch {
-        setStatusNote("Could not send audio. Try tapping Speak again.");
+        setStatusNote("Offline right now. Use type or browser microphone.");
         setVoiceState("idle");
       }
     },
@@ -445,8 +544,20 @@ export function useVoiceAgent() {
 
   const startListening = useCallback(
     (onDictated?: (text: string) => void) => {
+      if (isSendingRef.current) return;
+      clearRestartTimer();
       stopSpeaking();
       setStatusNote("");
+
+      // Tear down any previous instance cleanly so there is zero double-triggering
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
 
       const win = window as unknown as {
         SpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -463,6 +574,8 @@ export function useVoiceAgent() {
           rec.maxAlternatives = 1;
 
           let finalHeard = "";
+          let handled = false;
+
           rec.onresult = (event) => {
             let interim = "";
             for (let i = 0; i < event.results.length; i += 1) {
@@ -477,18 +590,21 @@ export function useVoiceAgent() {
           };
 
           rec.onerror = (event) => {
+            if (handled) return;
+            if (event?.error === "aborted") return;
+            handled = true;
+            recognitionRef.current = null;
             if (event?.error === "no-speech" && liveCallRef.current) {
-              // Keep listening gently in live call mode
-              window.setTimeout(() => {
-                if (liveCallRef.current) startListeningRef.current?.();
-              }, 260);
+              scheduleNextListen(180);
               return;
             }
             setVoiceState("idle");
-            setStatusNote("Could not hear clearly. Check mic permission and tap Speak again.");
+            setStatusNote("Mic couldn't hear clearly. Tap Speak to try again.");
           };
 
           rec.onend = () => {
+            if (handled) return;
+            handled = true;
             recognitionRef.current = null;
             const spoken = finalHeard.trim();
             if (spoken && !onDictated) {
@@ -496,9 +612,7 @@ export function useVoiceAgent() {
             } else if (spoken && onDictated) {
               setVoiceState("idle");
             } else if (liveCallRef.current) {
-              window.setTimeout(() => {
-                if (liveCallRef.current) startListeningRef.current?.();
-              }, 300);
+              scheduleNextListen(180);
             } else {
               setVoiceState("idle");
             }
@@ -510,11 +624,10 @@ export function useVoiceAgent() {
           rec.start();
           return;
         } catch {
-          // Fall through to MediaRecorder + Whisper
+          // Fallback to MediaRecorder
         }
       }
 
-      // Fallback: MediaRecorder -> Groq Whisper
       if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
         void navigator.mediaDevices
           .getUserMedia({ audio: true })
@@ -537,13 +650,13 @@ export function useVoiceAgent() {
           })
           .catch(() => {
             setVoiceState("idle");
-            setStatusNote("Microphone access was blocked. Please type your message instead.");
+            setStatusNote("Allow microphone access or type your message below.");
           });
       } else {
-        setStatusNote("Voice input is not supported in this browser. You can type below.");
+        setStatusNote("Voice input is unavailable here. You can type below.");
       }
     },
-    [preferredLanguage, sendMessage, stopSpeaking, stopStream, uploadWhisperAudio]
+    [clearRestartTimer, preferredLanguage, scheduleNextListen, sendMessage, stopSpeaking, stopStream, uploadWhisperAudio]
   );
 
   useEffect(() => {
@@ -562,6 +675,11 @@ export function useVoiceAgent() {
     setMessages([]);
     setLiveTranscript("");
     setStatusNote("");
+    try {
+      window.localStorage.removeItem("medicard:chat:history");
+    } catch {
+      // ignore
+    }
   }, [stopSpeaking]);
 
   return {
