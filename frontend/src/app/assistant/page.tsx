@@ -1,917 +1,506 @@
 "use client";
 
 import {
-  Activity,
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  ClipboardCheck,
-  Cpu,
-  FlaskConical,
-  Plus,
-  RefreshCw,
-  ShieldCheck,
-  Ticket,
-  Trash2,
-  XCircle,
-  Zap,
+  Check,
+  Copy,
+  Languages,
+  Maximize2,
+  Mic,
+  Minimize2,
+  PhoneCall,
+  PhoneOff,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { AiCoordinatorPanel } from "@/components/AiCoordinatorPanel";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
-import { CURRENCY_OPTIONS } from "@/lib/travelerData";
+import { useVoiceAgent } from "@/hooks/useVoiceAgent";
+import {
+  ENGLISH_LANGUAGE,
+  INDIAN_LANGUAGES,
+  INTL_LANGUAGES,
+  getLanguageMeta,
+  type AppLanguage,
+} from "@/lib/i18n/languages";
 
-type AssistantTab = "chat" | "actions" | "rag" | "observability";
+const PATIENT_SUGGESTIONS = [
+  "Open my emergency card",
+  "What should I ask my doctor about blood pressure?",
+  "Translate I need a doctor to Hindi",
+  "Read my allergies and blood group",
+  "Find nearby hospitals",
+  "Switch language to Tamil",
+];
 
-interface SupportTicketRow {
-  id: string;
-  subject: string;
-  description: string;
-  category: string;
-  priority: string;
-  status: "open" | "in_progress" | "resolved" | "closed";
-  createdBy: string;
-  createdAt: string;
-}
+const STAFF_SUGGESTIONS = [
+  "Open patients directory",
+  "Translate please take this tablet after food to Hindi",
+  "How should I prepare an older patient for discharge?",
+  "Open medical records",
+  "Find nearby pharmacies",
+  "Create a help request for appointment reschedule",
+];
 
-interface RefundRow {
-  id: string;
-  referenceId: string;
-  amount: number;
-  currency: string;
-  reason: string;
-  status: "pending_approval" | "approved" | "rejected";
-  requestedBy: string;
-  decidedBy?: string;
-  createdAt: string;
-}
+export default function UnifiedVoiceAssistantPage() {
+  const { accountType } = useMediCard();
+  const agent = useVoiceAgent();
 
-interface RagDocRow {
-  id: string;
-  title: string;
-  category: "policy" | "sop" | "billing" | "security" | "custom";
-  content: string;
-  tags: string[];
-  builtIn: boolean;
-  updatedAt: string;
-}
+  const [draft, setDraft] = useState("");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [fullScreenCard, setFullScreenCard] = useState<{
+    text: string;
+    phonetic: string;
+    orig: string;
+    lang: string;
+    rtl?: boolean;
+  } | null>(null);
 
-interface ObservabilityData {
-  summary: {
-    totalRequests: number;
-    cacheHits: number;
-    cacheHitRatePct: number;
-    blockedInjections: number;
-    piiRedactions: number;
-    easyModelCount: number;
-    hardModelCount: number;
-    avgLatencyMs: number;
-    kbDocCount: number;
-    kbVersion: number;
-    openTickets: number;
-    pendingRefunds: number;
-  };
-  traces: Array<{
-    traceId: string;
-    timestamp: string;
-    actor: string;
-    promptPreview: string;
-    tier: string;
-    model: string;
-    latencyMs: number;
-    cacheHit: boolean;
-    guardrailVerdict: string;
-    piiRedactedCount: number;
-    ragDocIds: string[];
-    status: string;
-  }>;
-  lastEvalRun: {
-    ranAt: string;
-    total: number;
-    passed: number;
-    scorePct: number;
-    liveModelChecked: boolean;
-    results: Array<{
-      id: string;
-      layer: string;
-      name: string;
-      passed: boolean;
-      latencyMs: number;
-      detail: string;
-    }>;
-  } | null;
-  mcpTools: Array<{
-    name: string;
-    category: string;
-    requiredScope: string;
-    mutating: boolean;
-    approvalRequired: boolean;
-    description: string;
-  }>;
-  systemPromptPreview?: string;
-}
-
-export default function AssistantPage() {
-  const {
-    clinicalToken,
-    workspaceToken,
-    selectedFacility,
-    workflows,
-    handleWorkspaceAuthExpired,
-    requestConfirm,
-    reconnectGoogle,
-    setGlobalError,
-  } = useMediCard();
-
-  const [tab, setTab] = useState<AssistantTab>("chat");
-  const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
-  const [refunds, setRefunds] = useState<RefundRow[]>([]);
-  const [ragDocs, setRagDocs] = useState<RagDocRow[]>([]);
-  const [obs, setObs] = useState<ObservabilityData | null>(null);
-  const [includeLivePing, setIncludeLivePing] = useState(false);
-  const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState("");
-
-  // Forms for manual ticket / refund / RAG doc creation
-  const [ticketSubject, setTicketSubject] = useState("");
-  const [ticketDesc, setTicketDesc] = useState("");
-  const [ticketPrio, setTicketPrio] = useState("medium");
-  const [ticketCat, setTicketCat] = useState("general");
-
-  const [refundRef, setRefundRef] = useState("");
-  const [refundAmount, setRefundAmount] = useState("");
-  const [refundCurrency, setRefundCurrency] = useState("USD");
-  const [refundReason, setRefundReason] = useState("");
-
-  const [docTitle, setDocTitle] = useState("");
-  const [docContent, setDocContent] = useState("");
-  const [docTags, setDocTags] = useState("");
-  const [docCategory, setDocCategory] = useState<RagDocRow["category"]>("custom");
-
-  const refreshAll = useCallback(async () => {
-    if (!clinicalToken) return;
-    const headers = { Authorization: `Bearer ${clinicalToken}` };
-    const [actRes, ragRes, obsRes] = await Promise.all([
-      fetch("/api/ai/actions", { headers, cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/ai/rag", { headers, cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-      fetch("/api/ai/evals", { headers, cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-    ]);
-    if (actRes) {
-      setTickets(actRes.tickets ?? []);
-      setRefunds(actRes.refunds ?? []);
-    }
-    if (ragRes) {
-      setRagDocs(ragRes.documents ?? []);
-    }
-    if (obsRes) {
-      setObs(obsRes);
-    }
-  }, [clinicalToken]);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    void refreshAll();
-  }, [refreshAll]);
+    feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [agent.messages, agent.voiceState]);
 
-  async function handleActionPost(body: Record<string, unknown>, label: string) {
-    if (!clinicalToken) return;
-    setBusy(label);
-    setNotice("");
-    try {
-      const res = await fetch("/api/ai/actions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${clinicalToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || "Action failed");
-      await refreshAll();
-      setNotice("Action committed to SQL ledger and audited.");
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Action failed");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function handleAddTicket(e: FormEvent) {
+  function handleSend(e: FormEvent) {
     e.preventDefault();
-    await handleActionPost(
-      {
-        action: "create_ticket",
-        subject: ticketSubject,
-        description: ticketDesc,
-        category: ticketCat,
-        priority: ticketPrio,
-      },
-      "ticket"
-    );
-    setTicketSubject("");
-    setTicketDesc("");
+    if (!draft.trim()) return;
+    const text = draft;
+    setDraft("");
+    void agent.sendMessage(text, { speakReply: false });
   }
 
-  async function handleAddRefund(e: FormEvent) {
-    e.preventDefault();
-    await handleActionPost(
-      {
-        action: "create_refund",
-        referenceId: refundRef,
-        amount: Number(refundAmount),
-        currency: refundCurrency,
-        reason: refundReason,
-      },
-      "refund"
-    );
-    setRefundRef("");
-    setRefundAmount("");
-    setRefundReason("");
-  }
-
-  async function handleAddRagDoc(e: FormEvent) {
-    e.preventDefault();
-    if (!clinicalToken) return;
-    setBusy("rag");
-    setNotice("");
+  async function copyText(id: string, text: string) {
     try {
-      const res = await fetch("/api/ai/rag", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${clinicalToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          title: docTitle,
-          content: docContent,
-          category: docCategory,
-          tags: docTags,
-        }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || "Could not add document");
-      setDocTitle("");
-      setDocContent("");
-      setDocTags("");
-      await refreshAll();
-      setNotice("Document indexed for RAG and Redis answer cache invalidated.");
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Could not add document");
-    } finally {
-      setBusy("");
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // ignore
     }
   }
 
-  async function handleDeleteRagDoc(docId: string) {
-    if (!clinicalToken) return;
-    setBusy(docId);
-    try {
-      const res = await fetch(`/api/ai/rag?id=${encodeURIComponent(docId)}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${clinicalToken}` },
-      });
-      if (!res.ok) {
-        const d = (await res.json()) as { error?: string };
-        throw new Error(d.error || "Delete failed");
-      }
-      await refreshAll();
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Delete failed");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function handleRunEvals() {
-    if (!clinicalToken) return;
-    setBusy("evals");
-    setNotice("");
-    try {
-      const res = await fetch("/api/ai/evals", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${clinicalToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "run_evals", includeLiveModel: includeLivePing }),
-      });
-      const data = (await res.json()) as {
-        evalRun?: ObservabilityData["lastEvalRun"];
-        error?: string;
-      };
-      if (!res.ok) throw new Error(data.error || "Eval run failed");
-      await refreshAll();
-      if (data.evalRun) {
-        setNotice(`Eval suite complete: ${data.evalRun.passed}/${data.evalRun.total} passed (${data.evalRun.scorePct}%).`);
-      }
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Eval run failed");
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function handleClearCache() {
-    if (!clinicalToken) return;
-    setBusy("cache");
-    try {
-      const res = await fetch("/api/ai/evals", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${clinicalToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ action: "clear_cache" }),
-      });
-      const data = (await res.json()) as { removed?: number };
-      await refreshAll();
-      setNotice(`Cleared ${data.removed ?? 0} cached AI answers from Redis.`);
-    } catch (err) {
-      setGlobalError(err instanceof Error ? err.message : "Failed to clear cache");
-    } finally {
-      setBusy("");
-    }
-  }
+  const targetMeta = getLanguageMeta(agent.targetLang);
+  const suggestions = accountType === "patient" ? PATIENT_SUGGESTIONS : STAFF_SUGGESTIONS;
 
   return (
-    <div className="workspace-page-stack">
-      <div className="welcome-row">
-        <div>
-          <p className="eyebrow">AI assistant</p>
-          <h1>Operations &amp; support assistant</h1>
-          <p className="muted">
-            Grounded documentation answers, approval-gated tickets and refunds, permission checks, injection and PII guardrails, caching, model routing, and automated evaluations.
-          </p>
+    <div className="gpt-shell">
+      {/* Top minimal ChatGPT-style bar */}
+      <header className="gpt-topbar">
+        <div className="gpt-title-wrap">
+          <Sparkles size={19} className="gpt-accent-icon" />
+          <div>
+            <h1>MediCard Voice &amp; Assistant</h1>
+            <p>Ask anything, translate 22 Indian languages, or tell me to do it for you</p>
+          </div>
         </div>
-        {!workspaceToken && (
+
+        <div className="gpt-top-actions">
+          <div className="gpt-mode-switch" role="group" aria-label="Assistant mode">
+            <button
+              type="button"
+              className={agent.mode === "chat" ? "active" : ""}
+              onClick={() => agent.setMode("chat")}
+            >
+              Chat &amp; Do
+            </button>
+            <button
+              type="button"
+              className={agent.mode === "translate" ? "active" : ""}
+              onClick={() => agent.setMode("translate")}
+            >
+              <Languages size={15} /> Translate
+            </button>
+          </div>
+
+          {agent.mode === "translate" && (
+            <select
+              className="gpt-lang-select"
+              value={agent.targetLang}
+              onChange={(e) => agent.setTargetLang(e.target.value as AppLanguage)}
+              aria-label="Translate to language"
+            >
+              <option value={ENGLISH_LANGUAGE.code}>English</option>
+              <optgroup label="Indian Languages (22)">
+                {INDIAN_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel} — {l.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="International">
+                {INTL_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel} — {l.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          )}
+
           <button
             type="button"
-            className="secondary-button"
-            onClick={() => void reconnectGoogle().catch((e) => setGlobalError(String(e)))}
+            className="secondary-button gpt-icon-btn"
+            onClick={() => agent.setMuted(!agent.muted)}
+            title={agent.muted ? "Unmute replies" : "Mute replies"}
           >
-            Connect Google Workspace
+            {agent.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           </button>
-        )}
-      </div>
 
-      <div className="engine-summary-strip">
-        <div className="engine-stat-pill">
-          <b>Knowledge base</b>
-          <span>{obs?.summary.kbDocCount ?? ragDocs.length} docs · v{obs?.summary.kbVersion ?? 1}</span>
-        </div>
-        <div className="engine-stat-pill">
-          <b>Model router</b>
-          <span>
-            {obs?.summary.easyModelCount ?? 0} lite · {obs?.summary.hardModelCount ?? 0} hydrogen
-          </span>
-        </div>
-        <div className="engine-stat-pill">
-          <b>Answer cache</b>
-          <span>
-            {obs?.summary.cacheHits ?? 0} hits · {obs?.summary.cacheHitRatePct ?? 0}%
-          </span>
-        </div>
-        <div className="engine-stat-pill">
-          <b>Guardrails</b>
-          <span>
-            {obs?.summary.blockedInjections ?? 0} blocked · {obs?.summary.piiRedactions ?? 0} masked
-          </span>
-        </div>
-        <div className="engine-stat-pill">
-          <b>Open queue</b>
-          <span>
-            {obs?.summary.openTickets ?? 0} tickets · {obs?.summary.pendingRefunds ?? 0} refunds
-          </span>
-        </div>
-        <div className="engine-stat-pill">
-          <b>Evaluation suite</b>
-          <span>
-            {obs?.lastEvalRun ? `${obs.lastEvalRun.passed}/${obs.lastEvalRun.total} (${obs.lastEvalRun.scorePct}%)` : "Not run yet"}
-          </span>
-        </div>
-      </div>
+          {agent.messages.length > 0 && (
+            <button
+              type="button"
+              className="secondary-button gpt-icon-btn"
+              onClick={() => agent.clearMessages()}
+              title="New conversation"
+            >
+              <RotateCcw size={16} />
+            </button>
+          )}
 
-      {notice && (
-        <div className="verified-result" role="status">
-          <CheckCircle2 size={15} />
-          <b>{notice}</b>
+          <button
+            type="button"
+            className={`gpt-live-btn ${agent.liveCallActive ? "active" : ""}`}
+            onClick={() => (agent.liveCallActive ? agent.endLiveCall() : agent.startLiveCall())}
+          >
+            {agent.liveCallActive ? <PhoneOff size={16} /> : <PhoneCall size={16} />}
+            <span>{agent.liveCallActive ? "End Live Talk" : "Live Voice"}</span>
+          </button>
+        </div>
+      </header>
+
+      {agent.actionToast && (
+        <div className="gpt-toast" role="status">
+          <Check size={15} /> {agent.actionToast}
         </div>
       )}
 
-      <div className="tab-strip" role="tablist" aria-label="AI Assistant sections">
-        <button
-          type="button"
-          className={`tab-pill ${tab === "chat" ? "active" : ""}`}
-          onClick={() => setTab("chat")}
-        >
-          <Bot size={14} /> Chatbot
-        </button>
-        <button
-          type="button"
-          className={`tab-pill ${tab === "actions" ? "active" : ""}`}
-          onClick={() => setTab("actions")}
-        >
-          <Ticket size={14} /> Tickets &amp; Refunds ({tickets.length + refunds.length})
-        </button>
-        <button
-          type="button"
-          className={`tab-pill ${tab === "rag" ? "active" : ""}`}
-          onClick={() => setTab("rag")}
-        >
-          <BookOpen size={14} /> RAG Docs ({ragDocs.length})
-        </button>
-        <button
-          type="button"
-          className={`tab-pill ${tab === "observability" ? "active" : ""}`}
-          onClick={() => setTab("observability")}
-        >
-          <FlaskConical size={14} /> Observability &amp; Evals
-        </button>
-      </div>
-
-      {tab === "chat" && (
-        <AiCoordinatorPanel
-          clinicalToken={clinicalToken}
-          workspaceToken={workspaceToken}
-          activeFacilityName={selectedFacility?.name}
-          activeWorkflowTitle={workflows[0]?.title}
-          onAuthExpired={handleWorkspaceAuthExpired}
-          onRequestConfirm={requestConfirm}
-          onActionExecuted={() => void refreshAll()}
-        />
-      )}
-
-      {tab === "actions" && (
-        <div className="workspace-grid">
-          <article className="panel">
-            <div className="panel-heading">
-              <div className="icon-tile">
-                <Ticket size={18} />
-              </div>
-              <div>
-                <h3>Support Tickets (SQL MCP)</h3>
-                <p>Persisted via atomic PostgreSQL transactions, indexed in Elasticsearch, linked in Neo4j.</p>
-              </div>
-            </div>
-            <form className="ws-form-card" onSubmit={handleAddTicket}>
-              <h4>Create Support Ticket</h4>
-              <input
-                placeholder="Ticket subject"
-                value={ticketSubject}
-                onChange={(e) => setTicketSubject(e.target.value)}
-                required
-              />
-              <textarea
-                className="ws-textarea"
-                placeholder="Issue description"
-                value={ticketDesc}
-                onChange={(e) => setTicketDesc(e.target.value)}
-              />
-              <div className="two-field-row">
-                <select className="ws-select" value={ticketCat} onChange={(e) => setTicketCat(e.target.value)}>
-                  <option value="general">General</option>
-                  <option value="billing">Billing</option>
-                  <option value="scheduling">Scheduling</option>
-                  <option value="technical">Technical</option>
-                  <option value="access">Access</option>
-                </select>
-                <select className="ws-select" value={ticketPrio} onChange={(e) => setTicketPrio(e.target.value)}>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </div>
-              <button type="submit" className="primary-button" disabled={busy === "ticket"}>
-                <Plus size={13} /> Open Ticket
-              </button>
-            </form>
-
-            {tickets.length === 0 ? (
-              <div className="empty-state-box mt-form">
-                <Ticket size={18} />
-                <p>No tickets yet. Ask the chatbot to open one or submit above.</p>
-              </div>
-            ) : (
-              <ul className="ws-list">
-                {tickets.map((t) => (
-                  <li key={t.id} className="ws-item">
-                    <div className="ws-item-head">
-                      <b>
-                        {t.id} · {t.subject}
-                      </b>
-                      <small>
-                        {t.priority.toUpperCase()} · {t.status.replace("_", " ")}
-                      </small>
-                    </div>
-                    <p>{t.description}</p>
-                    <div className="ws-item-actions">
-                      {t.status !== "in_progress" && t.status !== "resolved" && (
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() =>
-                            void handleActionPost(
-                              { action: "update_ticket_status", ticketId: t.id, status: "in_progress" },
-                              t.id
-                            )
-                          }
-                        >
-                          Start
-                        </button>
-                      )}
-                      {t.status !== "resolved" && (
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          onClick={() =>
-                            void handleActionPost(
-                              { action: "update_ticket_status", ticketId: t.id, status: "resolved" },
-                              t.id
-                            )
-                          }
-                        >
-                          <CheckCircle2 size={12} /> Resolve
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </article>
-
-          <article className="panel">
-            <div className="panel-heading">
-              <div className="icon-tile green">
-                <ClipboardCheck size={18} />
-              </div>
-              <div>
-                <h3>Refund Requests (Approval Gate)</h3>
-                <p>All refunds require explicit approval. Refunds of $100+ enforce elevated permission checks.</p>
-              </div>
-            </div>
-            <form className="ws-form-card" onSubmit={handleAddRefund}>
-              <h4>Submit Refund Request</h4>
-              <div className="two-field-row">
-                <input
-                  placeholder="Invoice / Reference ID (e.g. INV-101)"
-                  value={refundRef}
-                  onChange={(e) => setRefundRef(e.target.value)}
-                  required
-                />
-                <div className="inline-form">
-                  <select
-                    className="ws-select"
-                    style={{ width: 92 }}
-                    aria-label="Refund currency"
-                    value={refundCurrency}
-                    onChange={(e) => setRefundCurrency(e.target.value)}
-                  >
-                    {CURRENCY_OPTIONS.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.code}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    placeholder="Amount"
-                    value={refundAmount}
-                    onChange={(e) => setRefundAmount(e.target.value)}
-                    required
-                  />
-                </div>
-              </div>
-              <textarea
-                className="ws-textarea"
-                placeholder="Reason for refund"
-                value={refundReason}
-                onChange={(e) => setRefundReason(e.target.value)}
-                required
-              />
-              <button type="submit" className="primary-button" disabled={busy === "refund"}>
-                <Plus size={13} /> Request Refund
-              </button>
-            </form>
-
-            {refunds.length === 0 ? (
-              <div className="empty-state-box mt-form">
-                <ClipboardCheck size={18} />
-                <p>No refund requests yet. Ask the chatbot or submit one above.</p>
-              </div>
-            ) : (
-              <ul className="ws-list">
-                {refunds.map((r) => (
-                  <li key={r.id} className="ws-item">
-                    <div className="ws-item-head">
-                      <b>
-                        {r.id} · {r.currency} {r.amount.toFixed(2)}
-                      </b>
-                      <small>{r.status.replace("_", " ").toUpperCase()}</small>
-                    </div>
-                    <p>
-                      Ref: {r.referenceId} — {r.reason}
-                    </p>
-                    {r.status === "pending_approval" && (
-                      <div className="ws-item-actions">
-                        <button
-                          type="button"
-                          className="primary-button"
-                          onClick={() =>
-                            requestConfirm({
-                              title: `Approve Refund ${r.id}`,
-                              description: `Commit ${r.currency} ${r.amount.toFixed(2)} refund for ${r.referenceId}.`,
-                              confirmLabel: "Approve Refund",
-                              destructive: true,
-                              details: [
-                                { label: "Refund ID", value: r.id },
-                                { label: "Reference", value: r.referenceId },
-                                { label: "Amount", value: `${r.currency} ${r.amount.toFixed(2)}` },
-                                { label: "Reason", value: r.reason },
-                              ],
-                              onConfirm: () =>
-                                handleActionPost({ action: "approve_refund", refundId: r.id }, r.id),
-                            })
-                          }
-                        >
-                          <CheckCircle2 size={12} /> Approve
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-button danger-text"
-                          onClick={() =>
-                            requestConfirm({
-                              title: `Reject Refund ${r.id}`,
-                              description: `Reject ${r.currency} ${r.amount.toFixed(2)} refund request for ${r.referenceId}.`,
-                              confirmLabel: "Reject Refund",
-                              destructive: true,
-                              details: [
-                                { label: "Refund ID", value: r.id },
-                                { label: "Reference", value: r.referenceId },
-                                { label: "Amount", value: `${r.currency} ${r.amount.toFixed(2)}` },
-                                { label: "Reason", value: r.reason },
-                              ],
-                              onConfirm: () =>
-                                handleActionPost({ action: "reject_refund", refundId: r.id }, r.id),
-                            })
-                          }
-                        >
-                          <XCircle size={12} /> Reject
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </article>
-        </div>
-      )}
-
-      {tab === "rag" && (
-        <div className="workspace-grid">
-          <article className="panel">
-            <div className="panel-heading">
-              <div className="icon-tile violet">
-                <BookOpen size={18} />
-              </div>
-              <div>
-                <h3>Add Grounding Document</h3>
-                <p>Uploaded documents are indexed for RAG citations and automatically invalidate stale Redis cache answers.</p>
-              </div>
-            </div>
-            <form className="ws-form-card" onSubmit={handleAddRagDoc}>
-              <input
-                placeholder="Document title"
-                value={docTitle}
-                onChange={(e) => setDocTitle(e.target.value)}
-                required
-              />
-              <div className="two-field-row">
-                <select
-                  className="ws-select"
-                  value={docCategory}
-                  onChange={(e) => setDocCategory(e.target.value as RagDocRow["category"])}
+      {/* Main conversation stream */}
+      <div className="gpt-feed" aria-live="polite">
+        {agent.messages.length === 0 ? (
+          <div className="gpt-welcome">
+            <button
+              type="button"
+              className={`voice-orb-btn large state-${agent.voiceState}`}
+              onClick={() =>
+                agent.liveCallActive ? agent.endLiveCall() : agent.startLiveCall()
+              }
+              aria-label="Start live voice conversation"
+            >
+              {agent.voiceState === "listening" ? <Square size={28} /> : <Mic size={34} />}
+            </button>
+            <h2>How can I help you right now?</h2>
+            <p className="muted">
+              {agent.mode === "translate"
+                ? `Speak or type anything—I will translate it into ${targetMeta.label} and read it aloud.`
+                : "Talk live like a phone call, translate any language, ask health questions, or ask me to open pages and update your card."}
+            </p>
+            <div className="gpt-suggestion-grid">
+              {suggestions.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className="gpt-suggestion-card"
+                  onClick={() => void agent.sendMessage(item, { speakReply: false })}
                 >
-                  <option value="custom">Custom SOP</option>
-                  <option value="policy">Policy</option>
-                  <option value="billing">Billing</option>
-                  <option value="sop">Operations SOP</option>
-                  <option value="security">Security</option>
-                </select>
-                <input
-                  placeholder="Tags (comma-separated)"
-                  value={docTags}
-                  onChange={(e) => setDocTags(e.target.value)}
-                />
-              </div>
-              <textarea
-                className="ws-textarea"
-                style={{ minHeight: 130 }}
-                placeholder="Paste verified policy text that the AI must cite (no unverified assumptions)…"
-                value={docContent}
-                onChange={(e) => setDocContent(e.target.value)}
-                required
-              />
-              <button type="submit" className="primary-button" disabled={busy === "rag"}>
-                <Plus size={13} /> Index Document for RAG
-              </button>
-            </form>
-          </article>
-
-          <article className="panel">
-            <div className="panel-heading">
-              <div className="icon-tile">
-                <BookOpen size={18} />
-              </div>
-              <div>
-                <h3>Indexed Knowledge Base ({ragDocs.length})</h3>
-                <p>The chatbot retrieves and cites these documents before answering policy or operational questions.</p>
-              </div>
+                  {item}
+                </button>
+              ))}
             </div>
-            <ul className="ws-list rag-doc-list">
-              {ragDocs.map((doc) => (
-                <li key={doc.id} className="ws-item">
-                  <div className="ws-item-head">
-                    <b>{doc.title}</b>
-                    <small>
-                      {doc.builtIn ? "VERIFIED POLICY" : "CUSTOM"} · {doc.id}
-                    </small>
-                  </div>
-                  <p>{doc.content.slice(0, 260)}{doc.content.length > 260 ? "…" : ""}</p>
-                  {!doc.builtIn && (
-                    <div className="ws-item-actions">
+          </div>
+        ) : (
+          <div className="gpt-thread">
+            {agent.messages.map((msg) => (
+              <div key={msg.id} className={`gpt-row ${msg.role}`}>
+                <div className={`gpt-bubble ${msg.role}`}>
+                  <div className="gpt-bubble-text">{msg.text.replace(/\*\*/g, "")}</div>
+
+                  {/* Inline rich action & translation cards */}
+                  {msg.actions && msg.actions.length > 0 && (
+                    <div className="gpt-action-list">
+                      {msg.actions.map((action, idx) => {
+                        const done = msg.confirmedIndexes?.includes(idx);
+
+                        if (action.type === "translation") {
+                          const meta = getLanguageMeta(action.targetLang as AppLanguage);
+                          return (
+                            <div key={idx} className="gpt-translation-card">
+                              <div className="gpt-tr-head">
+                                <span>{action.targetLangLabel}</span>
+                                <div className="gpt-tr-actions">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      agent.speak(action.translatedText, action.targetLang, msg.id)
+                                    }
+                                  >
+                                    <Volume2 size={14} /> Listen
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyText(`${msg.id}_${idx}`, action.translatedText)}
+                                  >
+                                    {copiedId === `${msg.id}_${idx}` ? (
+                                      <Check size={14} />
+                                    ) : (
+                                      <Copy size={14} />
+                                    )}
+                                    {copiedId === `${msg.id}_${idx}` ? "Copied" : "Copy"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setFullScreenCard({
+                                        text: action.translatedText,
+                                        phonetic: action.phoneticNote,
+                                        orig: action.originalText,
+                                        lang: action.targetLang,
+                                        rtl: meta.rtl,
+                                      })
+                                    }
+                                  >
+                                    <Maximize2 size={14} /> Show Doctor
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="gpt-tr-body" dir={meta.rtl ? "rtl" : "ltr"}>
+                                {action.translatedText}
+                              </div>
+                              {action.phoneticNote && (
+                                <div className="gpt-tr-phonetic">{action.phoneticNote}</div>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (
+                          action.type === "call_emergency" ||
+                          action.type === "sign_out" ||
+                          action.type === "update_health" ||
+                          action.type === "create_ticket" ||
+                          action.type === "create_refund"
+                        ) {
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              className={`popup-confirm-btn ${done ? "done" : ""}`}
+                              disabled={done}
+                              onClick={() => void agent.confirmAction(msg.id, idx, action)}
+                            >
+                              {done ? <Check size={15} /> : null}
+                              <span>{done ? `Done: ${action.label}` : `Confirm · ${action.label}`}</span>
+                            </button>
+                          );
+                        }
+
+                        return (
+                          <div key={idx} className="gpt-done-chip">
+                            <Check size={14} /> {action.label}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {msg.role === "assistant" && (
+                    <div className="gpt-bubble-foot">
                       <button
                         type="button"
-                        className="text-button danger-text"
-                        disabled={busy === doc.id}
-                        onClick={() => void handleDeleteRagDoc(doc.id)}
+                        className="gpt-foot-btn"
+                        onClick={() =>
+                          agent.speakingMsgId === msg.id
+                            ? agent.stopSpeaking()
+                            : agent.speak(msg.text, msg.speakLang, msg.id)
+                        }
                       >
-                        <Trash2 size={12} /> Remove doc
+                        {agent.speakingMsgId === msg.id ? (
+                          <VolumeX size={14} />
+                        ) : (
+                          <Volume2 size={14} />
+                        )}
+                        <span>{agent.speakingMsgId === msg.id ? "Stop" : "Listen"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="gpt-foot-btn"
+                        onClick={() => void copyText(msg.id, msg.text)}
+                      >
+                        {copiedId === msg.id ? <Check size={14} /> : <Copy size={14} />}
+                        <span>{copiedId === msg.id ? "Copied" : "Copy"}</span>
                       </button>
                     </div>
                   )}
-                </li>
-              ))}
-            </ul>
-          </article>
+                </div>
+              </div>
+            ))}
+
+            {agent.voiceState === "thinking" && (
+              <div className="gpt-row assistant">
+                <div className="gpt-bubble assistant">
+                  <div className="gpt-thinking-dots">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                </div>
+              </div>
+            )}
+            <div ref={feedEndRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Bottom ChatGPT-style unified composer */}
+      <div className="gpt-composer-wrap">
+        {agent.statusNote && <div className="gpt-status-note">{agent.statusNote}</div>}
+
+        <form className="gpt-composer" onSubmit={handleSend}>
+          <button
+            type="button"
+            className={`gpt-mic-btn ${agent.voiceState === "listening" ? "listening" : ""}`}
+            onClick={() =>
+              agent.voiceState === "listening"
+                ? agent.stopListening()
+                : agent.startListening((heard) => setDraft(heard))
+            }
+            aria-label="Speak into message box"
+            title="Dictate with your voice"
+          >
+            {agent.voiceState === "listening" ? <Square size={18} /> : <Mic size={18} />}
+          </button>
+
+          <input
+            type="text"
+            className="gpt-input"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={
+              agent.mode === "translate"
+                ? `Speak or type to translate into ${targetMeta.label}…`
+                : "Message MediCard or say a command (e.g., open hospitals)…"
+            }
+          />
+
+          <button
+            type="button"
+            className={`gpt-voice-mode-btn ${agent.liveCallActive ? "active" : ""}`}
+            onClick={() => (agent.liveCallActive ? agent.endLiveCall() : agent.startLiveCall())}
+            aria-label="Start live voice mode"
+            title="Live talking mode"
+          >
+            <PhoneCall size={18} />
+          </button>
+
+          <button
+            type="submit"
+            className="gpt-send-btn"
+            disabled={!draft.trim()}
+            aria-label="Send message"
+          >
+            <Send size={18} />
+          </button>
+        </form>
+        <p className="gpt-disclaimer">
+          MediCard helps with care guidance, translation, and tasks—always call <b>112</b> or <b>108</b> for urgent emergencies.
+        </p>
+      </div>
+
+      {/* Live Talking Full Overlay inside /assistant */}
+      {agent.liveCallActive && (
+        <div className="gpt-live-overlay" role="dialog" aria-modal="true" aria-label="Live Voice Conversation">
+          <div className="gpt-live-modal">
+            <div className="gpt-live-top">
+              <span className="gpt-live-badge">
+                {agent.voiceState === "listening"
+                  ? "Listening…"
+                  : agent.voiceState === "thinking"
+                  ? "Working on it…"
+                  : agent.voiceState === "speaking"
+                  ? "Speaking…"
+                  : "Ready"}
+              </span>
+              <span className="muted">Live Voice Mode</span>
+            </div>
+
+            <button
+              type="button"
+              className={`voice-orb-btn xlarge state-${agent.voiceState}`}
+              onClick={() => {
+                if (agent.voiceState === "speaking") agent.stopSpeaking();
+                else if (agent.voiceState === "listening") agent.stopListening();
+                else agent.startListening();
+              }}
+            >
+              {agent.voiceState === "listening" ? (
+                <Mic size={42} />
+              ) : agent.voiceState === "speaking" ? (
+                <Volume2 size={42} />
+              ) : (
+                <Sparkles size={42} />
+              )}
+            </button>
+
+            <p className="gpt-live-transcript">
+              {agent.liveTranscript ||
+                agent.messages[agent.messages.length - 1]?.text.replace(/\*\*/g, "") ||
+                "Speak naturally—ask a health question, translate any language, or tell me to open a page."}
+            </p>
+
+            <div className="gpt-live-controls">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => agent.setMuted(!agent.muted)}
+              >
+                {agent.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                <span>{agent.muted ? "Unmute" : "Mute"}</span>
+              </button>
+              <button
+                type="button"
+                className="gpt-end-call-btn"
+                onClick={() => agent.endLiveCall()}
+              >
+                <PhoneOff size={18} />
+                <span>End Live Talk</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {tab === "observability" && (
-        <div className="workspace-page-stack">
-          <div className="workspace-grid">
-            <article className="panel">
-              <div className="panel-heading workspace-hub-header">
-                <div className="workspace-hub-title">
-                  <div className="icon-tile violet">
-                    <FlaskConical size={18} />
-                  </div>
-                  <div>
-                    <h3>Pre-Deploy Evaluation Suite</h3>
-                    <p>Tests all 8 layers: System Prompt, RAG grounding, MCP gates, RBAC, Guardrails, Cache, Router.</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={busy === "evals"}
-                  onClick={() => void handleRunEvals()}
-                >
-                  <RefreshCw size={13} /> {busy === "evals" ? "Testing…" : "Run Evals"}
-                </button>
-              </div>
-
-              <div className="eval-controls-row">
-                <label className="cache-toggle">
-                  <input
-                    type="checkbox"
-                    checked={includeLivePing}
-                    onChange={(e) => setIncludeLivePing(e.target.checked)}
-                  />
-                  <span>Include live Gemini model smoke test (gemini-3.5-flash-lite)</span>
-                </label>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={busy === "cache"}
-                  onClick={() => void handleClearCache()}
-                >
-                  <Zap size={12} /> Clear Redis AI Cache
-                </button>
-              </div>
-
-              {!obs?.lastEvalRun ? (
-                <div className="empty-state-box mt-form">
-                  <FlaskConical size={18} />
-                  <p>Run the evaluation suite to validate all 8 layers before deploying changes.</p>
-                </div>
-              ) : (
-                <ul className="ws-list">
-                  {obs.lastEvalRun.results.map((r) => (
-                    <li key={r.id} className={`ws-item eval-row ${r.passed ? "pass" : "fail"}`}>
-                      <div className="ws-item-head">
-                        <b>
-                          {r.passed ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                          {r.layer} — {r.name}
-                        </b>
-                        <small>{r.latencyMs}ms</small>
-                      </div>
-                      <p>{r.detail}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </article>
-
-            <article className="panel">
-              <div className="panel-heading">
-                <div className="icon-tile green">
-                  <ShieldCheck size={18} />
-                </div>
-                <div>
-                  <h3>MCP Tool Catalog &amp; Permissions</h3>
-                  <p>Every tool enforces Bearer scope checks and human-approval gating on writes.</p>
-                </div>
-              </div>
-              <ul className="ws-list">
-                {(obs?.mcpTools ?? []).map((t) => (
-                  <li key={t.name} className="ws-item compact">
-                    <div className="ws-item-head">
-                      <b>{t.name}</b>
-                      <small>
-                        {t.requiredScope}
-                        {t.approvalRequired ? " · APPROVAL" : ""}
-                      </small>
-                    </div>
-                    <p>{t.description}</p>
-                  </li>
-                ))}
-              </ul>
-            </article>
-          </div>
-
-          <article className="panel">
-            <div className="panel-heading workspace-hub-header">
-              <div className="workspace-hub-title">
-                <div className="icon-tile">
-                  <Activity size={18} />
-                </div>
-                <div>
-                  <h3>Live Request Traces (Observability + Cassandra)</h3>
-                  <p>
-                    Avg latency: {obs?.summary.avgLatencyMs ?? 0}ms · Total requests: {obs?.summary.totalRequests ?? 0}
-                  </p>
-                </div>
-              </div>
-              <button type="button" className="secondary-button" onClick={() => void refreshAll()}>
-                <RefreshCw size={12} /> Refresh
+      {/* Show Doctor Fullscreen Translation */}
+      {fullScreenCard && (
+        <div className="voice-fullscreen-overlay" role="dialog" aria-modal="true">
+          <div className="voice-fullscreen-card">
+            <div className="voice-fullscreen-top">
+              <span>Show this screen to the doctor or nurse</span>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setFullScreenCard(null)}
+              >
+                <Minimize2 size={18} /> Close
               </button>
             </div>
-            {!obs?.traces?.length ? (
-              <div className="empty-state-box">
-                <Cpu size={18} />
-                <p>No chatbot traces recorded yet. Send a message in the Chatbot tab to inspect live traces.</p>
-              </div>
-            ) : (
-              <div className="sheet-preview-table-wrap">
-                <table className="sheet-preview-table trace-table">
-                  <thead>
-                    <tr>
-                      <th>Trace</th>
-                      <th>Tier / Model</th>
-                      <th>Latency</th>
-                      <th>Cache</th>
-                      <th>Guardrail</th>
-                      <th>RAG</th>
-                      <th>Prompt Preview</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {obs.traces.map((tr) => (
-                      <tr key={tr.traceId}>
-                        <td>{tr.traceId}</td>
-                        <td>
-                          {tr.tier} · {tr.model}
-                        </td>
-                        <td>{tr.latencyMs}ms</td>
-                        <td>{tr.cacheHit ? "HIT" : "MISS"}</td>
-                        <td>
-                          {tr.guardrailVerdict}
-                          {tr.piiRedactedCount > 0 ? ` (${tr.piiRedactedCount})` : ""}
-                        </td>
-                        <td>{tr.ragDocIds.join(", ") || "—"}</td>
-                        <td>{tr.promptPreview}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            <div className="voice-fullscreen-main" dir={fullScreenCard.rtl ? "rtl" : "ltr"}>
+              {fullScreenCard.text}
+            </div>
+            {fullScreenCard.phonetic && (
+              <p className="voice-fullscreen-phonetic">{fullScreenCard.phonetic}</p>
             )}
-          </article>
+            <p className="voice-fullscreen-orig">Original: {fullScreenCard.orig}</p>
+            <button
+              type="button"
+              className="primary-button voice-fullscreen-speak"
+              onClick={() => agent.speak(fullScreenCard.text, fullScreenCard.lang)}
+            >
+              <Volume2 size={22} /> Read Aloud
+            </button>
+          </div>
         </div>
       )}
     </div>

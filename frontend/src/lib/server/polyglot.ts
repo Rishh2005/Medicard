@@ -609,6 +609,65 @@ export function countSqlUsers(): number {
   return getPolyglot().postgres.users.size;
 }
 
+export interface CareTeamPatientSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  createdAt: string;
+  updatedAt: string;
+  phone?: string;
+  emergencyPhone?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  preferredLanguage?: string;
+  languagesSpoken?: string[];
+  onboardingCompleted?: boolean;
+  healthSurvey?: PatientHealthSurvey;
+}
+
+export function listPatientsForCareTeam(searchQuery = ""): CareTeamPatientSummary[] {
+  const q = searchQuery.trim().toLowerCase();
+  return Array.from(getPolyglot().postgres.users.values())
+    .filter((row) => row.accountType === "patient")
+    .map((row): CareTeamPatientSummary => ({
+      id: row.id,
+      username: row.username,
+      displayName: row.displayName,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      phone: row.profile.phone,
+      emergencyPhone: row.profile.emergencyPhone,
+      city: row.profile.city,
+      state: row.profile.state,
+      country: row.profile.country,
+      preferredLanguage: row.profile.preferredLanguage,
+      languagesSpoken: row.profile.languagesSpoken,
+      onboardingCompleted: row.profile.onboardingCompleted,
+      healthSurvey: row.profile.healthSurvey,
+    }))
+    .filter((patient) => {
+      if (!q) return true;
+      const hay = [
+        patient.displayName,
+        patient.username,
+        patient.city,
+        patient.state,
+        patient.healthSurvey?.bloodGroup,
+        patient.healthSurvey?.allergies,
+        patient.healthSurvey?.currentMedications,
+        patient.healthSurvey?.ageGroup,
+        ...(patient.healthSurvey?.conditions || []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 200);
+}
+
 // --- 2. MongoDB Flexible Document Store ---
 export function insertMongoDocument(input: {
   collection: string;

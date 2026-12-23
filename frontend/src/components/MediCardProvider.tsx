@@ -51,6 +51,7 @@ import { PatientHealthSurveyForm } from "./PatientHealthSurveyForm";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { QuotaBanner } from "./QuotaBanner";
 import { ServiceWorkerRegister } from "./ServiceWorkerRegister";
+import { VoiceAgentPopup } from "./VoiceAgentPopup";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import {
   clearOfflineWorkspaceCache,
@@ -810,6 +811,11 @@ export function MediCardProvider({
   const accountType: AccountPortalType =
     userProfile?.accountType || accountUser?.accountType || "patient";
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.body.dataset.portal = needsAuth || isPublicOfflineRoute && needsAuth ? "auth" : accountType;
+  }, [accountType, needsAuth, isPublicOfflineRoute]);
+
   const needsPatientSurvey =
     !needsAuth &&
     !surveyDismissed &&
@@ -966,6 +972,7 @@ export function MediCardProvider({
       <WorkspaceErrorBoundary>
         <QuotaBanner />
         <AppShell>{children}</AppShell>
+        <VoiceAgentPopup />
         <ConfirmActionModal
           request={confirmRequest}
           busy={confirmBusy}

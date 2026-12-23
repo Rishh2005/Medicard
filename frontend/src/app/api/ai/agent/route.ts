@@ -1,0 +1,362 @@
+import { NextRequest, NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
+import {
+  type AppLanguage,
+  getLanguageMeta,
+  isValidLanguage,
+} from "@/lib/i18n/languages";
+import {
+  detectPromptInjection,
+  maskPiiText,
+  SYSTEM_PROMPT_POLICY,
+} from "@/lib/server/aiPipeline";
+import {
+  GROQ_CHAT_FAST_MODEL,
+  GROQ_CHAT_SMART_MODEL,
+  getLanguageFullName,
+  groqChatCompletion,
+  groqTranslateMedicalText,
+  isGroqConfigured,
+  selectGroqModel,
+} from "@/lib/server/groq";
+import {
+  type AgentAction,
+  type AgentPortal,
+  buildSafeActionAllowlistCheck,
+  extractTranslateIntent,
+  type HealthSnapshotInput,
+  lookupOfflinePhrase,
+  runDeterministicAgent,
+} from "@/lib/server/voiceAgent";
+
+export const dynamic = "force-dynamic";
+
+const rateMap = new Map<string, { count: number; resetAt: number }>();
+function checkRate(req: NextRequest): boolean {
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip")?.trim() ||
+    "local";
+  const now = Date.now();
+  const hit = rateMap.get(ip);
+  if (!hit || now > hit.resetAt) {
+    rateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (hit.count >= 60) return false;
+  hit.count += 1;
+  return true;
+}
+
+interface ChatHistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export async function POST(request: NextRequest) {
+  if (!checkRate(request)) {
+    return NextResponse.json(
+      { error: "Too many messages right now. Please wait a few seconds." },
+      { status: 429, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  let body: {
+    message?: string;
+    mode?: "chat" | "translate";
+    portal?: AgentPortal;
+    sourceLang?: string;
+    targetLang?: string;
+    preferredLanguage?: string;
+    health?: HealthSnapshotInput;
+    history?: ChatHistoryTurn[];
+  };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Invalid request." }, { status: 400 });
+  }
+
+  const rawMessage = String(body.message || "").trim().slice(0, 1800);
+  if (!rawMessage) {
+    return NextResponse.json({ error: "Please speak or type a message first." }, { status: 400 });
+  }
+
+  const portal: AgentPortal =
+    body.portal === "hospital" || body.portal === "doctor" ? body.portal : "patient";
+  const mode = body.mode === "translate" ? "translate" : "chat";
+  const preferredLang: AppLanguage = isValidLanguage(body.preferredLanguage)
+    ? body.preferredLanguage
+    : "en";
+  const sourceLang: AppLanguage = isValidLanguage(body.sourceLang) ? body.sourceLang : preferredLang;
+  const targetLang: AppLanguage = isValidLanguage(body.targetLang)
+    ? body.targetLang
+    : preferredLang === "hi"
+    ? "en"
+    : "hi";
+
+  // Safety check: block prompt injection attempts calmly
+  const injection = detectPromptInjection(rawMessage);
+  if (injection.blocked) {
+    return NextResponse.json(
+      {
+        reply:
+          "I can only help with health questions, translations, appointments, and MediCard tasks. How can I help you with your care today?",
+        spokenReply:
+          "I can only help with health questions, translations, and MediCard tasks. How can I help you today?",
+        actions: [],
+        provider: "safety",
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  // Mask private PII before sending text to any external AI provider
+  const piiMasked = maskPiiText(rawMessage).masked;
+
+  // Helper to run translation cleanly (Groq Llama 3.3 -> built-in emergency phrase fallback)
+  const runTranslation = async (
+    text: string,
+    from: AppLanguage,
+    to: AppLanguage
+  ): Promise<AgentAction> => {
+    const targetMeta = getLanguageMeta(to);
+    if (isGroqConfigured()) {
+      try {
+        const res = await groqTranslateMedicalText({
+          text,
+          sourceLang: from,
+          targetLang: to,
+        });
+        return {
+          type: "translation",
+          originalText: text,
+          translatedText: res.translatedText,
+          phoneticNote: res.phoneticNote,
+          sourceLang: from,
+          targetLang: to,
+          targetLangLabel: `${targetMeta.nativeLabel} · ${targetMeta.label}`,
+        };
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const offline = lookupOfflinePhrase(text, to);
+    if (offline) {
+      return {
+        type: "translation",
+        originalText: text,
+        translatedText: offline.text,
+        phoneticNote: offline.phonetic,
+        sourceLang: from,
+        targetLang: to,
+        targetLangLabel: `${targetMeta.nativeLabel} · ${targetMeta.label}`,
+      };
+    }
+
+    return {
+      type: "translation",
+      originalText: text,
+      translatedText: text,
+      phoneticNote:
+        "Live translation activates once the server key is configured. Quick phrases like 'I need a doctor', 'Chest pain', and 'Call an ambulance' translate offline anytime.",
+      sourceLang: from,
+      targetLang: to,
+      targetLangLabel: `${targetMeta.nativeLabel} · ${targetMeta.label}`,
+    };
+  };
+
+  // Case A: Explicit Translate Mode in the unified ChatGPT-style composer
+  if (mode === "translate") {
+    const tr = await runTranslation(rawMessage, sourceLang, targetLang);
+    const meta = getLanguageMeta(targetLang);
+    const translatedStr = tr.type === "translation" ? tr.translatedText : rawMessage;
+    return NextResponse.json(
+      {
+        reply: translatedStr,
+        spokenReply: translatedStr,
+        speakLang: targetLang,
+        actions: [tr],
+        provider: isGroqConfigured() ? "groq" : "offline_phrasebook",
+        targetLangLabel: meta.label,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  // Case B: Inline translate request ("translate 'I need a doctor' to Tamil")
+  const translateIntent = extractTranslateIntent(rawMessage, targetLang);
+  if (translateIntent) {
+    const tr = await runTranslation(
+      translateIntent.textToTranslate,
+      sourceLang,
+      translateIntent.targetLang
+    );
+    const meta = getLanguageMeta(translateIntent.targetLang);
+    const translatedStr =
+      tr.type === "translation" ? tr.translatedText : translateIntent.textToTranslate;
+    return NextResponse.json(
+      {
+        reply: `Here is the **${meta.label}** translation:\n\n**${translatedStr}**`,
+        spokenReply: translatedStr,
+        speakLang: translateIntent.targetLang,
+        actions: [tr],
+        provider: isGroqConfigured() ? "groq" : "offline_phrasebook",
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  // Case C: Instant deterministic in-app automation (navigation, language, health summary, refund, ticket, emergency)
+  const det = runDeterministicAgent({
+    message: rawMessage,
+    portal,
+    preferredLanguage: preferredLang,
+    targetLanguage: targetLang,
+    health: body.health,
+  });
+  if (det.handled) {
+    const safeActions = det.actions
+      .map((a) => buildSafeActionAllowlistCheck(portal, a))
+      .filter((a): a is AgentAction => Boolean(a));
+    return NextResponse.json(
+      {
+        reply: det.reply,
+        spokenReply: det.spokenReply,
+        speakLang: preferredLang,
+        actions: safeActions,
+        provider: "instant_agent",
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  // Case D: Conversational Medical Q&A + Smart Action Understanding (Groq primary -> Gemini fallback -> calm guide)
+  const history: ChatHistoryTurn[] = Array.isArray(body.history)
+    ? body.history
+        .filter(
+          (t): t is ChatHistoryTurn =>
+            Boolean(t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string")
+        )
+        .slice(-8)
+        .map((t) => ({ role: t.role, content: maskPiiText(t.content).masked.slice(0, 600) }))
+    : [];
+
+  const langName = getLanguageFullName(preferredLang);
+  const roleNote =
+    portal === "patient"
+      ? "You are speaking with a patient or older family member. Keep answers warm, concise (2-4 short sentences unless detail is requested), and super easy to read and listen to aloud."
+      : `You are speaking with verified ${portal} staff. Keep answers clear, calm, and practical.`;
+
+  const systemContent = [
+    SYSTEM_PROMPT_POLICY,
+    roleNote,
+    `Respond in ${langName}.`,
+    "You can also briefly mention that the user can ask you to open any page (Emergency Card, Find Hospitals, Appointments, My Health, or Patients for staff), translate into any of 22 Indian languages, or read their health summary aloud.",
+  ].join("\n\n");
+
+  if (isGroqConfigured()) {
+    const pick = selectGroqModel(piiMasked);
+    const messages = [
+      { role: "system" as const, content: systemContent },
+      ...history.map((h) => ({ role: h.role, content: h.content })),
+      { role: "user" as const, content: piiMasked },
+    ];
+    try {
+      const res = await groqChatCompletion({
+        model: pick.model || GROQ_CHAT_SMART_MODEL,
+        messages,
+        temperature: 0.35,
+        maxTokens: 600,
+      });
+      return NextResponse.json(
+        {
+          reply: res.text,
+          spokenReply: res.text.replace(/\*\*/g, "").slice(0, 500),
+          speakLang: preferredLang,
+          actions: [],
+          provider: "groq",
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    } catch {
+      try {
+        const retry = await groqChatCompletion({
+          model: GROQ_CHAT_FAST_MODEL,
+          messages,
+          temperature: 0.35,
+          maxTokens: 500,
+        });
+        return NextResponse.json(
+          {
+            reply: retry.text,
+            spokenReply: retry.text.replace(/\*\*/g, "").slice(0, 500),
+            speakLang: preferredLang,
+            actions: [],
+            provider: "groq",
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      } catch {
+        // Fall through to Gemini / calm offline guidance
+      }
+    }
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiKey,
+        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+      });
+      const interaction = await ai.interactions.create({
+        model: "gemini-2.5-flash",
+        input: piiMasked,
+        system_instruction: systemContent,
+      });
+      const text = interaction.output_text?.trim() || "";
+      if (text) {
+        return NextResponse.json(
+          {
+            reply: text,
+            spokenReply: text.replace(/\*\*/g, "").slice(0, 500),
+            speakLang: preferredLang,
+            actions: [],
+            provider: "gemini",
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+
+  // Calm built-in guidance (never crashes with 500!)
+  const fallbackReply = [
+    "I am your MediCard Voice Assistant—here to help even right now!",
+    "You can say or tap commands like:",
+    "• **\"Open my emergency card\"**",
+    "• **\"Find nearby hospitals\"**",
+    "• **\"Switch language to Hindi\"** (or any of 22 Indian languages)",
+    "• **\"Read my allergies\"** or **\"Read my blood group\"**",
+    "• **\"Translate I need a doctor to Tamil\"**",
+    "• **\"Book an appointment\"** or **\"Request a refund of 500\"**",
+    "",
+    "For urgent medical emergencies, call **112** or **108** immediately.",
+  ].join("\n");
+
+  return NextResponse.json(
+    {
+      reply: fallbackReply,
+      spokenReply:
+        "I can open your emergency card, find nearby hospitals, switch languages, read your allergies, or translate common medical phrases right now. Just tell me what you need.",
+      speakLang: preferredLang,
+      actions: [],
+      provider: "care_guide",
+    },
+    { status: 200, headers: { "Cache-Control": "no-store" } }
+  );
+}

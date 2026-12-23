@@ -358,11 +358,17 @@ export async function ensureUserProfile(
       } else {
         const data = snap.data();
         const patch: Record<string, unknown> = {};
-        if (data?.ownerId === user.uid && data?.displayName !== displayName && !data?.displayName) {
+        if (data?.ownerId === user.uid && !data?.displayName) {
           patch.displayName = displayName;
         }
-        if (accountType && !data?.accountType) {
-          patch.accountType = accountType;
+        if (data?.ownerId === user.uid && !data?.accountType) {
+          if (data?.role === "patient") {
+            patch.accountType = "patient";
+          } else if (data?.role === "hospital") {
+            patch.accountType = "hospital";
+          } else if (accountType) {
+            patch.accountType = accountType;
+          }
         }
         if (Object.keys(patch).length > 0) {
           patch.updatedAt = serverTimestamp();

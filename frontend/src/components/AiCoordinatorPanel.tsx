@@ -269,7 +269,7 @@ export function AiCoordinatorPanel({
     }
 
     onRequestConfirm({
-      title: `Approve MCP Action: ${action.actionType.replaceAll("_", " ")}`,
+      title: `Confirm Action: ${action.actionType.replaceAll("_", " ")}`,
       description: action.summary,
       confirmLabel: "Approve & Execute",
       destructive: action.actionType === "approve_refund" || action.actionType === "reject_refund",
@@ -295,14 +295,14 @@ export function AiCoordinatorPanel({
             <Bot size={18} />
           </div>
           <div>
-            <h3>MediCard AI Assistant</h3>
+            <h3>MediCard Health Assistant</h3>
             <p>
-              No-competitor system prompt · RAG doc grounding · Ticket/refund MCP tools · OAuth/RBAC checks · Injection &amp; PII guardrails · Redis cache · Easy/Hard model router · Traced &amp; evaluated.
+              Plain-language health guidance, support requests, billing help, and privacy protection.
             </p>
           </div>
         </div>
         <div className="assistant-header-actions">
-          <label className="cache-toggle" title="Bypass Redis answer cache to call Gemini fresh">
+          <label className="cache-toggle" title="Ask for a fresh reply">
             <input
               type="checkbox"
               checked={bypassCache}
@@ -352,7 +352,7 @@ export function AiCoordinatorPanel({
           <div className="empty-state-box">
             <Sparkles size={20} />
             <p>
-              Ask a policy question (RAG), test easy vs hard model routing, request a refund or ticket (human-approved MCP), or inspect live Google Workspace tools.
+              Ask a health question, request a billing refund or help request, or check your upcoming visits.
             </p>
           </div>
         ) : (
@@ -363,25 +363,20 @@ export function AiCoordinatorPanel({
             >
               <div className="ai-turn-head">
                 <div className="ai-turn-role">
-                  {turn.role === "user" ? "You" : "MediCard AI"}
+                  {turn.role === "user" ? "You" : "MediCard Assistant"}
                 </div>
                 {turn.role === "assistant" && (
                   <div className="turn-meta-chips">
                     {turn.router && (
-                      <span
-                        className={`meta-chip router-${turn.router.tier}`}
-                        title={turn.router.reason || ""}
-                      >
+                      <span className={`meta-chip router-${turn.router.tier}`}>
                         <Cpu size={10} />
-                        {turn.router.tier === "blocked"
-                          ? "Guardrail"
-                          : `${turn.router.tier.toUpperCase()} · ${turn.router.model}`}
+                        {turn.router.tier === "blocked" ? "Safety notice" : "Care Assistant"}
                       </span>
                     )}
                     {typeof turn.cacheHit === "boolean" && !turn.blocked && (
-                      <span className={`meta-chip ${turn.cacheHit ? "cache-hit" : "cache-miss"}`}>
+                      <span className="meta-chip">
                         <Zap size={10} />
-                        {turn.cacheHit ? "Cache hit" : `${turn.latencyMs ?? 0}ms`}
+                        {turn.cacheHit ? "Instant answer" : "Fresh reply"}
                       </span>
                     )}
                     {turn.guardrails && turn.guardrails.piiRedactedCount > 0 && (
@@ -467,7 +462,7 @@ export function AiCoordinatorPanel({
               <span />
               <span />
               <span />
-              <small>Running guardrails, RAG retrieval, router &amp; tools…</small>
+              <small>Preparing a clear, helpful reply…</small>
             </div>
           </div>
         )}

@@ -19,6 +19,11 @@ import {
 import { verifyTokenClaims } from "@/lib/server/auth";
 import { routeClinicalInput } from "@/lib/server/routing";
 import {
+  groqChatCompletion,
+  isGroqConfigured,
+  selectGroqModel,
+} from "@/lib/server/groq";
+import {
   extractDocText,
   extractGoogleBearer,
   googleFetchJson,
@@ -27,6 +32,45 @@ import {
 } from "@/lib/server/workspace";
 
 export const dynamic = "force-dynamic";
+
+function buildCalmFallbackReply(message: string, ragDocs: Array<{ title: string; snippet: string }>): string {
+  const lower = message.toLowerCase();
+  const isEmergency =
+    lower.includes("chest pain") ||
+    lower.includes("breath") ||
+    lower.includes("stroke") ||
+    lower.includes("bleeding") ||
+    lower.includes("unconscious") ||
+    lower.includes("emergency") ||
+    lower.includes("heart attack");
+
+  if (isEmergency) {
+    return [
+      "If you or someone with you is having a medical emergency right now, please seek immediate help:",
+      "• In India: call **112** (National Emergency) or **108** (Ambulance).",
+      "• In the US/Canada: call **911**. In the UK: call **999**.",
+      "• Stay calm, sit or lie down comfortably, and have someone stay with you until help arrives.",
+      "• You can also open **Travel & Emergency** to show your blood group, allergies, and emergency contact to the doctor.",
+    ].join("\n");
+  }
+
+  if (ragDocs.length > 0) {
+    return [
+      `Here is helpful guidance from MediCard (**${ragDocs[0].title}**):`,
+      "",
+      ragDocs[0].snippet,
+      "",
+      "For personal medical advice or symptoms, please speak with a qualified doctor. If you would like to open a support or refund request, visit the **Support & Refunds** tab.",
+    ].join("\n");
+  }
+
+  return [
+    "Thank you for reaching out to MediCard Care Assistant.",
+    "• For general health concerns, write down your main symptoms, how long they have lasted, and the medicines you take daily before speaking with a doctor.",
+    "• You can use **Voice Translator** to speak in any of 22 Indian languages and show clear translations to a nurse or doctor.",
+    "• For urgent symptoms like chest pain, trouble breathing, or sudden weakness, call **112** or **108** right away.",
+  ].join("\n");
+}
 
 export interface ProposedAssistantAction {
   actionType:
@@ -433,13 +477,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "gemini_not_configured", detail: "GEMINI_API_KEY is not configured in the server environment." },
-      { status: 500 }
-    );
-  }
+  const groqReady = isGroqConfigured();
+  const apiKey = process.env.GEMINI_API_KEY?.trim() || "";
 
   let body: unknown;
   try {
@@ -640,6 +679,151 @@ export async function POST(request: NextRequest) {
     ? [...CORE_MCP_TOOLS, ...WORKSPACE_MCP_TOOLS]
     : CORE_MCP_TOOLS;
 
+  const languageDirective =
+    preferredLangCode !== "en"
+      ? `\n\nLANGUAGE REQUIREMENT: Respond warmly and clearly in ${preferredLangName}. Keep emergency phone digits (112, 108, 911) unchanged.${
+          destinationCountry ? ` The user is currently referring to destination country code: ${destinationCountry}.` : ""
+        }`
+      : destinationCountry
+      ? `\n\nTRAVELER CONTEXT: The user is currently referring to destination country code: ${destinationCountry}.`
+      : "";
+
+  const userPrompt = `${safeMessage}${ragBlock}${contextHint}${languageDirective}`;
+
+  // Primary Provider: Groq (fast medical-care responses via Llama 3.3 70B / Llama 3.1 8B)
+  const useGroqPrimary = groqReady && !authCtx.workspaceToken;
+  if (useGroqPrimary) {
+    const groqPick = selectGroqModel(safeMessage);
+    const patientSurveyNote =
+      typeof ctxObj.portal === "string" && ctxObj.portal === "patient"
+        ? "\n\nAudience: Patient or family member. Use extra-clear, calm, short sentences suitable for older adults."
+        : typeof ctxObj.portal === "string"
+        ? `\n\nAudience: ${ctxObj.portal} staff. Be structured, concise, and respectful.`
+        : "";
+    try {
+      const groqReply = await groqChatCompletion({
+        model: groqPick.model,
+        messages: [
+          { role: "system", content: `${SYSTEM_PROMPT_POLICY}${patientSurveyNote}` },
+          { role: "user", content: userPrompt },
+        ],
+        temperature: 0.35,
+        maxTokens: 700,
+      });
+
+      const compFilter = filterCompetitorOutput(groqReply.text);
+      const outPii = maskPiiText(compFilter.text);
+      const finalReply = outPii.masked;
+      const ragSources = ragDocs.map((d) => ({
+        docId: d.docId,
+        title: d.title,
+        category: d.category,
+        score: d.score,
+      }));
+      const groqRouter = {
+        tier: groqPick.tier,
+        model: groqReply.model,
+        reason: groqPick.reason,
+        score: groqPick.tier === "hard" ? 0.85 : 0.35,
+      };
+      if (!compFilter.filtered) {
+        setCachedAiReply(
+          cacheKey,
+          { reply: finalReply, router: groqRouter, ragSources, toolsUsed: [] },
+          300
+        );
+      }
+      const latencyMs = Number((performance.now() - requestStart).toFixed(1));
+      const verdict = compFilter.filtered
+        ? "redacted_competitor"
+        : piiResult.count + outPii.count > 0
+        ? "pii_masked"
+        : "pass";
+      recordAiTrace({
+        traceId,
+        timestamp: new Date().toISOString(),
+        actor: authCtx.actor,
+        promptPreview: safeMessage.slice(0, 90),
+        tier: groqPick.tier,
+        model: groqReply.model,
+        routerReason: groqPick.reason,
+        latencyMs,
+        cacheHit: false,
+        guardrailVerdict: verdict,
+        piiRedactedCount: piiResult.count + outPii.count,
+        competitorFiltered: compFilter.filtered,
+        ragDocIds: ragSources.map((s) => s.docId),
+        toolsCalled: [],
+        pendingActionCount: 0,
+        status: "ok",
+      });
+      return NextResponse.json(
+        {
+          reply: finalReply,
+          traceId,
+          provider: "groq",
+          cacheHit: false,
+          router: groqRouter,
+          guardrails: {
+            verdict,
+            piiRedactedCount: piiResult.count + outPii.count,
+            piiTypes: Array.from(new Set([...piiResult.types, ...outPii.types])),
+            competitorFiltered: compFilter.filtered,
+          },
+          ragSources,
+          toolsUsed: [],
+          pendingActions: [],
+          workspaceAuthExpired: false,
+          latencyMs,
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    } catch (groqError) {
+      console.warn("[assistant] Groq fallback triggered", {
+        traceId,
+        reason: groqError instanceof Error ? groqError.message : "error",
+      });
+      // Continue smoothly to Gemini or calm offline guidance below
+    }
+  }
+
+  // If neither Groq nor Gemini is available, return a calm, helpful care-guide reply (never 500 crash)
+  if (!apiKey) {
+    const reply = buildCalmFallbackReply(safeMessage, ragDocs);
+    const ragSources = ragDocs.map((d) => ({
+      docId: d.docId,
+      title: d.title,
+      category: d.category,
+      score: d.score,
+    }));
+    const latencyMs = Number((performance.now() - requestStart).toFixed(1));
+    return NextResponse.json(
+      {
+        reply,
+        traceId,
+        provider: "care_guide",
+        cacheHit: false,
+        router: {
+          tier: "easy",
+          model: "MediCard Care Guide",
+          reason: "Helpful built-in guidance ready while live assistant key is being configured.",
+        },
+        guardrails: {
+          verdict: piiResult.count > 0 ? "pii_masked" : "pass",
+          piiRedactedCount: piiResult.count,
+          piiTypes: piiResult.types,
+          competitorFiltered: false,
+        },
+        ragSources,
+        toolsUsed: [],
+        pendingActions: [],
+        workspaceAuthExpired: false,
+        latencyMs,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: { headers: { "User-Agent": "aistudio-build" } },
@@ -652,17 +836,6 @@ export async function POST(request: NextRequest) {
   }> = [];
   const pendingActions: ProposedAssistantAction[] = [];
   let workspaceAuthExpired = false;
-
-  const languageDirective =
-    preferredLangCode !== "en"
-      ? `\n\nLANGUAGE REQUIREMENT: Respond clearly in ${preferredLangName}. Keep doc citation IDs (like [doc:traveler-guide]) and emergency phone digits unchanged.${
-          destinationCountry ? ` The traveler is currently referencing destination country code: ${destinationCountry}.` : ""
-        }`
-      : destinationCountry
-      ? `\n\nTRAVELER CONTEXT: The traveler is currently referencing destination country code: ${destinationCountry}.`
-      : "";
-
-  const userPrompt = `${safeMessage}${ragBlock}${contextHint}${languageDirective}`;
 
   try {
     let interaction = await ai.interactions.create({

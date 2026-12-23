@@ -173,7 +173,7 @@ export default function ClinicalPage() {
         clinicalToken,
         bundle
       );
-      setStoredRecordMsg(`Encrypted FHIR bundle stored (record #${stored.record_id}) for "${targetId}".`);
+      setStoredRecordMsg(`Patient record saved securely (ID #${stored.record_id}) for "${targetId}".`);
       setPatientId(targetId);
       setIngestNote("");
       const refreshed = await apiRequest<RecordResult>("/clinical/records/lookup", clinicalToken, {
@@ -287,17 +287,17 @@ export default function ClinicalPage() {
               <ClipboardList size={18} />
             </div>
             <div>
-              <h3>Clinical records</h3>
-              <p>Retrieve an encrypted FHIR record by patient resource ID.</p>
+              <h3>Patient records</h3>
+              <p>Find a saved patient record using their Patient ID.</p>
             </div>
           </div>
           <form className="inline-form" onSubmit={lookup}>
             <label className="sr-only" htmlFor="patient-id">
-              FHIR Patient resource ID
+              Patient ID
             </label>
             <input
               id="patient-id"
-              placeholder="Enter FHIR Patient resource ID"
+              placeholder="Enter Patient ID"
               value={patientId}
               onChange={(event) => setPatientId(event.target.value)}
               required
@@ -327,7 +327,7 @@ export default function ClinicalPage() {
           )}
           <details className="scanner-details">
             <summary>
-              <LockKeyhole size={14} /> Store encrypted FHIR bundle
+              <LockKeyhole size={14} /> Save new patient visit summary
             </summary>
             <form className="ws-form-card mt-form" onSubmit={storeFhirBundle}>
               <label className="field-label" htmlFor="ingest-patient-id">
@@ -356,13 +356,13 @@ export default function ClinicalPage() {
                 className="secondary-button route-button"
                 disabled={busy === "storeBundle" || !ingestPatientId.trim()}
               >
-                {busy === "storeBundle" ? "Encrypting & storing…" : "Encrypt & store FHIR bundle"}
+                {busy === "storeBundle" ? "Saving securely…" : "Save Patient Record"}
               </button>
               {storedRecordMsg && <small className="executed-badge">{storedRecordMsg}</small>}
             </form>
           </details>
           <div className="panel-foot">
-            <LockKeyhole size={14} /> Access requires the <code>records:read</code> and <code>records:write</code> scopes
+            <LockKeyhole size={14} /> Available to verified doctors and hospitals only.
           </div>
         </article>
 
@@ -377,7 +377,7 @@ export default function ClinicalPage() {
             </div>
           </div>
           <label className="field-label" htmlFor="credential-envelope">
-            Issuer-signed credential JSON or encrypted QR envelope
+            Signed Health Card details or scanned QR code
           </label>
           <textarea
             id="credential-envelope"
@@ -513,7 +513,7 @@ export default function ClinicalPage() {
               </label>
             </div>
             <label className="field-label" htmlFor="landmarks">
-              Optional normalized movement landmarks (JSON)
+              Optional mobility check notes
             </label>
             <textarea
               id="landmarks"

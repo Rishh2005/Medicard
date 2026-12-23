@@ -2,16 +2,16 @@
 
 import {
   Activity,
-  Bot,
   CalendarClock,
   ClipboardList,
-  Database,
   Globe,
   Layers,
   LogOut,
   MapPin,
   ShieldAlert,
+  Sparkles,
   UserRound,
+  UsersRound,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -50,17 +50,38 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const t = getTranslations(preferredLanguage);
 
-  const navItems = [
-    { href: "/", label: t.nav.overview, icon: Activity, requiresWorkspace: false, staffOnly: false },
-    { href: "/profile", label: t.nav.profile, icon: UserRound, requiresWorkspace: false, staffOnly: false },
-    { href: "/travel-kit", label: t.nav.travelAid, icon: ShieldAlert, requiresWorkspace: false, staffOnly: false },
-    { href: "/scheduling", label: t.nav.scheduling, icon: CalendarClock, requiresWorkspace: false, staffOnly: false },
-    { href: "/care-network", label: t.nav.careNetwork, icon: MapPin, requiresWorkspace: false, staffOnly: false },
-    { href: "/clinical", label: t.nav.clinical, icon: ClipboardList, requiresWorkspace: false, staffOnly: true },
-    { href: "/data-fabric", label: t.nav.dataSearch, icon: Database, requiresWorkspace: false, staffOnly: true },
-    { href: "/workspace", label: t.nav.workspace, icon: Layers, requiresWorkspace: true, staffOnly: false },
-    { href: "/assistant", label: t.nav.aiAssistant, icon: Bot, requiresWorkspace: false, staffOnly: false },
-  ] as const;
+  const navItems =
+    accountType === "patient"
+      ? [
+          { href: "/", label: "Home", icon: Activity },
+          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
+          { href: "/profile", label: "My Health", icon: UserRound },
+          { href: "/travel-kit", label: "Emergency Card", icon: ShieldAlert },
+          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
+          { href: "/care-network", label: "Find Hospitals", icon: MapPin },
+          ...(workspaceToken ? [{ href: "/workspace", label: "My Calendar & Docs", icon: Layers }] : []),
+        ]
+      : accountType === "hospital"
+      ? [
+          { href: "/", label: "Hospital Center", icon: Activity },
+          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
+          { href: "/patients", label: "Patients", icon: UsersRound },
+          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
+          { href: "/clinical", label: "Records & Check-in", icon: ClipboardList },
+          { href: "/care-network", label: "Care Network", icon: MapPin },
+          { href: "/profile", label: "Facility Profile", icon: UserRound },
+          ...(workspaceToken ? [{ href: "/workspace", label: "Staff Calendar & Docs", icon: Layers }] : []),
+        ]
+      : [
+          { href: "/", label: "Doctor Desk", icon: Activity },
+          { href: "/assistant", label: "Voice & Assistant", icon: Sparkles },
+          { href: "/patients", label: "Patients", icon: UsersRound },
+          { href: "/scheduling", label: "Appointments", icon: CalendarClock },
+          { href: "/clinical", label: "Medical Records", icon: ClipboardList },
+          { href: "/care-network", label: "Find Hospitals", icon: MapPin },
+          { href: "/profile", label: "My Profile", icon: UserRound },
+          ...(workspaceToken ? [{ href: "/workspace", label: "Calendar & Docs", icon: Layers }] : []),
+        ];
 
   const activeNav =
     navItems.find((item) => (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href))) ??
@@ -75,12 +96,12 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const portalLabel =
     accountType === "patient"
-      ? "Patient Portal"
+      ? "Patient Care"
       : accountType === "hospital"
-      ? t.status.hospitalPortal
-      : t.status.doctorPortal;
+      ? "Hospital Center"
+      : "Doctor Desk";
 
-  const userSubtext = `${portalLabel} · ${firebaseUser?.email || accountUser?.username || "Active session"}`;
+  const userSubtext = `${portalLabel} · ${firebaseUser?.email || accountUser?.username || "Active"}`;
 
   const initials =
     userDisplay
@@ -92,20 +113,27 @@ export function AppShell({ children }: { children: ReactNode }) {
   const openWorkflowCount = workflows.filter((w) => w.status !== "completed").length;
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-portal={accountType}>
       <aside className="sidebar">
         <Link className="brand" href="/">
           <span className="brand-mark" aria-hidden="true">
             <Activity size={17} />
           </span>
-          <span>MediCard</span>
+          <span className="brand-text-stack">
+            <span>MediCard</span>
+            <small className="brand-portal-sub">{portalLabel}</small>
+          </span>
         </Link>
 
-        <div className="workspace-label">{t.nav.workspaceLabel}</div>
+        <div className="workspace-label">
+          {accountType === "patient"
+            ? "Your Care"
+            : accountType === "hospital"
+            ? "Facility Desk"
+            : "Clinical Desk"}
+        </div>
         <nav className="nav-links" aria-label="Main navigation">
           {navItems.map((item) => {
-            if (item.requiresWorkspace && !workspaceToken) return null;
-            if (item.staffOnly && accountType === "patient") return null;
             const Icon = item.icon;
             const isActive =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -116,7 +144,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className={`nav-link ${isActive ? "active" : ""}`}
                 aria-current={isActive ? "page" : undefined}
               >
-                <Icon size={16} />
+                <Icon size={17} />
                 <span>{item.label}</span>
                 {item.href === "/scheduling" && openWorkflowCount > 0 && (
                   <span className="nav-badge">{openWorkflowCount}</span>
