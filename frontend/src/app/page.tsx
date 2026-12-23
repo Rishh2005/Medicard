@@ -17,27 +17,32 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserRound,
   UsersRound,
   Waypoints,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
+import { getTranslations } from "@/lib/i18n/translations";
 import { safeExternalUrl } from "@/lib/safeUrl";
 
 export default function OverviewPage() {
   const {
     firebaseUser,
+    accountType,
     workspaceToken,
     serviceStatus,
     workflows,
     workspaceLinks,
     selectedFacility,
+    preferredLanguage,
     workspaceFetch,
     advanceWorkflow,
     deleteWorkflow,
     deleteLink,
   } = useMediCard();
+  const t = getTranslations(preferredLanguage);
 
   const [upcomingCount, setUpcomingCount] = useState<number | null>(null);
   const [openTasksCount, setOpenTasksCount] = useState<number | null>(null);
@@ -70,26 +75,26 @@ export default function OverviewPage() {
     <div>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">Overview</p>
-          <h1>Clinical command center</h1>
-          <p className="muted">
-            Coordinate care schedules, facility mapping, clinical routing, data search, and the guarded AI assistant from one calm workspace.
+          <p className="eyebrow">
+            {t.overview.eyebrow} · {accountType === "hospital" ? t.status.hospitalPortal : t.status.doctorPortal}
           </p>
+          <h1>{t.overview.title}</h1>
+          <p className="muted">{t.overview.subtitle}</p>
         </div>
         <div className="status-summary-text">
           <span className={`service-dot ${serviceStatus}`} aria-hidden="true" />
           {serviceStatus === "checking"
-            ? "Checking services"
+            ? t.status.checking
             : serviceStatus === "operational"
-            ? "All services operational"
-            : "Service unavailable"}
+            ? t.status.operational
+            : t.status.unavailable}
         </div>
       </div>
 
       <div className="notice-banner">
         <ShieldCheck size={18} />
         <p>
-          <b>Clinician-reviewed decision support.</b> Routing is administrative only and does not provide a diagnosis or treatment recommendation.
+          <b>{t.overview.bannerTitle}.</b> {t.overview.bannerBody}
         </p>
         <BadgeCheck size={17} className="notice-check" />
       </div>
@@ -97,13 +102,13 @@ export default function OverviewPage() {
       <div className="overview-grid">
         <article className="metric-card">
           <div className="metric-top">
-            <span className="metric-label">Scheduling</span>
+            <span className="metric-label">{t.overview.scheduling}</span>
             <div className="icon-tile green" aria-hidden="true">
               <CalendarClock size={17} />
             </div>
           </div>
-          <div className="metric-value">
-            {upcomingCount !== null ? `${upcomingCount} events` : "Not connected"}
+          <div className="metric-value tabular-nums">
+            {upcomingCount !== null ? `${upcomingCount} events` : "Ready"}
           </div>
           <div className="metric-caption">
             {openTasksCount !== null
@@ -112,19 +117,19 @@ export default function OverviewPage() {
           </div>
           <div className="metric-foot">
             <Link href="/scheduling" className="overview-card-link">
-              Open scheduling <ArrowUpRight size={13} />
+              {t.overview.openScheduling} <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
 
         <article className="metric-card">
           <div className="metric-top">
-            <span className="metric-label">Care workflows</span>
+            <span className="metric-label">{t.overview.careWorkflows}</span>
             <div className="icon-tile" aria-hidden="true">
               <UsersRound size={17} />
             </div>
           </div>
-          <div className="metric-value">
+          <div className="metric-value tabular-nums">
             {firebaseUser ? `${openWorkflows.length} active` : "Local mode"}
           </div>
           <div className="metric-caption">
@@ -134,25 +139,25 @@ export default function OverviewPage() {
           </div>
           <div className="metric-foot">
             <Link href="/clinical" className="overview-card-link">
-              Open clinical tools <ArrowUpRight size={13} />
+              {t.overview.openClinical} <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
 
         <article className="metric-card">
           <div className="metric-top">
-            <span className="metric-label">AI assistant</span>
+            <span className="metric-label">{t.overview.aiAssistant}</span>
             <div className="icon-tile violet" aria-hidden="true">
               <Fingerprint size={17} />
             </div>
           </div>
-          <div className="metric-value">
-            {workspaceToken ? `${workspaceLinks.length} pinned` : "Ready"}
+          <div className="metric-value tabular-nums">
+            {workspaceToken ? `${workspaceLinks.length} pinned` : "22 languages"}
           </div>
           <div className="metric-caption">Grounded docs, approvals, cache, and model routing</div>
           <div className="metric-foot">
             <Link href="/assistant" className="overview-card-link">
-              Launch assistant <ArrowUpRight size={13} />
+              {t.overview.launchAssistant} <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
@@ -160,20 +165,33 @@ export default function OverviewPage() {
 
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Navigation</p>
-          <h2>Dedicated workspaces</h2>
+          <p className="eyebrow">{t.overview.navEyebrow}</p>
+          <h2>{t.overview.navTitle}</h2>
         </div>
       </div>
 
       <div className="module-nav-grid">
+        <Link href="/profile" className="module-card">
+          <div className="icon-tile">
+            <UserRound size={18} />
+          </div>
+          <div>
+            <h3>{t.nav.profile}</h3>
+            <p>
+              Manage your {accountType === "hospital" ? "hospital capacity, departments, and 24×7 desk" : "medical credentials, specialty, OPD hours, and fees"} plus spoken languages.
+            </p>
+          </div>
+          <ArrowUpRight size={16} className="module-arrow" />
+        </Link>
+
         <Link href="/travel-kit" className="module-card">
           <div className="icon-tile">
             <ShieldAlert size={18} />
           </div>
           <div>
-            <h3>Traveler aid</h3>
+            <h3>{t.nav.travelAid}</h3>
             <p>
-              Emergency numbers, dual timezone clock, 6-language show-to-doctor phrasebook, and offline medical card.
+              Emergency numbers, dual timezone clock, show-to-doctor phrasebook across all 22 Indian languages, and offline medical card.
             </p>
           </div>
           <ArrowUpRight size={16} className="module-arrow" />

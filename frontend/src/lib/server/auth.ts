@@ -56,7 +56,13 @@ export function authenticateUser(
   username: string,
   password: string,
   users: Record<string, AuthUserAccount>
-): { scopes: string[]; displayName?: string; role?: string } | null {
+): {
+  scopes: string[];
+  displayName?: string;
+  role?: string;
+  accountType?: "doctor" | "hospital";
+  profile?: Record<string, unknown>;
+} | null {
   const sqlUser = findSqlUser(username);
   if (sqlUser) {
     if (!verifyPasswordHash(sqlUser.passwordHash, password)) return null;
@@ -64,6 +70,8 @@ export function authenticateUser(
       scopes: sqlUser.scopes,
       displayName: sqlUser.displayName,
       role: sqlUser.role,
+      accountType: sqlUser.accountType,
+      profile: sqlUser.profile as unknown as Record<string, unknown>,
     };
   }
 
@@ -77,6 +85,8 @@ export function authenticateUser(
     scopes: account.scopes,
     displayName: account.displayName || username,
     role: account.role || "clinician",
+    accountType: account.accountType === "hospital" ? "hospital" : "doctor",
+    profile: { accountType: account.accountType === "hospital" ? "hospital" : "doctor" },
   };
 }
 

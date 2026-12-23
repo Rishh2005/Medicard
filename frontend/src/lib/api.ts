@@ -45,10 +45,41 @@ export async function apiRequest<T>(
   return result as T;
 }
 
+export type AccountPortalType = "doctor" | "hospital";
+
+export interface UserProfileFields {
+  accountType?: AccountPortalType;
+  phone?: string;
+  emergencyPhone?: string;
+  specialization?: string;
+  licenseNumber?: string;
+  department?: string;
+  facilityName?: string;
+  facilityType?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  experienceYears?: number;
+  consultationFee?: string;
+  bedCount?: number;
+  icuBeds?: number;
+  departments?: string[];
+  languagesSpoken?: string[];
+  insuranceAccepted?: string;
+  shiftHours?: string;
+  website?: string;
+  bio?: string;
+  preferredLanguage?: string;
+}
+
 export interface AuthAccountSummary {
   username: string;
   displayName: string;
   role: string;
+  accountType?: AccountPortalType;
+  profile?: UserProfileFields;
   scopes: string[];
 }
 
@@ -69,12 +100,13 @@ export async function getAuthStatus(): Promise<{ hasAccounts: boolean; trustedIs
 
 export async function signInAccount(
   username: string,
-  password: string
+  password: string,
+  accountType?: AccountPortalType
 ): Promise<{ accessToken: string; user: AuthAccountSummary }> {
   const response = await fetch(`${API_BASE}/auth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, accountType }),
     cache: "no-store",
   });
   const result = (await response.json().catch(() => ({}))) as Partial<AuthSessionResponse> & {
@@ -89,6 +121,7 @@ export async function signInAccount(
       username,
       displayName: username,
       role: "clinician",
+      accountType: accountType || "doctor",
       scopes: [],
     },
   };
@@ -98,7 +131,9 @@ export async function signUpAccount(input: {
   username: string;
   password: string;
   displayName: string;
-  role: "clinician" | "coordinator" | "admin";
+  role?: "clinician" | "coordinator" | "admin";
+  accountType: AccountPortalType;
+  profile?: UserProfileFields;
 }): Promise<{ accessToken: string; user: AuthAccountSummary }> {
   const response = await fetch(`${API_BASE}/auth/signup`, {
     method: "POST",
@@ -117,10 +152,50 @@ export async function signUpAccount(input: {
     user: result.user ?? {
       username: input.username,
       displayName: input.displayName || input.username,
-      role: input.role,
+      role: input.role || (input.accountType === "hospital" ? "coordinator" : "clinician"),
+      accountType: input.accountType,
+      profile: input.profile,
       scopes: [],
     },
   };
+}
+
+export async function fetchServerProfile(
+  token: string
+): Promise<AuthAccountSummary | null> {
+  if (!token) return null;
+  const res = await fetch(`${API_BASE}/profile`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => ({}))) as { user?: AuthAccountSummary | null };
+  return data.user ?? null;
+}
+
+export async function updateServerProfile(
+  token: string,
+  payload: {
+    displayName: string;
+    accountType: AccountPortalType;
+    profile: UserProfileFields;
+  }
+): Promise<AuthAccountSummary> {
+  const res = await fetch(`${API_BASE}/profile`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as { user?: AuthAccountSummary; error?: string };
+  if (!res.ok || !data.user) {
+    throw new Error(data.error || "Could not save profile.");
+  }
+  return data.user;
 }
 
 export async function signInWithCredential(

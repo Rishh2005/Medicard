@@ -31,14 +31,67 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['ownerId', 'displayName', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'displayName', 'role', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'role',
+          'accountType',
+          'department',
+          'phone',
+          'emergencyPhone',
+          'specialization',
+          'licenseNumber',
+          'facilityName',
+          'facilityType',
+          'address',
+          'city',
+          'state',
+          'postalCode',
+          'country',
+          'experienceYears',
+          'consultationFee',
+          'bedCount',
+          'icuBeds',
+          'departments',
+          'languagesSpoken',
+          'insuranceAccepted',
+          'shiftHours',
+          'website',
+          'bio',
+          'preferredLanguage',
+          'createdAt',
+          'updatedAt'
+        ])
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 120
-        && data.role == 'clinician'
+        && data.role in ['clinician', 'doctor', 'hospital']
+        && (!('accountType' in data) || data.accountType in ['doctor', 'hospital'])
         && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('emergencyPhone' in data) || (data.emergencyPhone is string && data.emergencyPhone.size() <= 40))
+        && (!('specialization' in data) || (data.specialization is string && data.specialization.size() <= 120))
+        && (!('licenseNumber' in data) || (data.licenseNumber is string && data.licenseNumber.size() <= 80))
+        && (!('facilityName' in data) || (data.facilityName is string && data.facilityName.size() <= 160))
+        && (!('facilityType' in data) || (data.facilityType is string && data.facilityType.size() <= 100))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 240))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 100))
+        && (!('postalCode' in data) || (data.postalCode is string && data.postalCode.size() <= 24))
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('experienceYears' in data) || (data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 80))
+        && (!('consultationFee' in data) || (data.consultationFee is string && data.consultationFee.size() <= 40))
+        && (!('bedCount' in data) || (data.bedCount is int && data.bedCount >= 0 && data.bedCount <= 50000))
+        && (!('icuBeds' in data) || (data.icuBeds is int && data.icuBeds >= 0 && data.icuBeds <= 10000))
+        && (!('departments' in data) || (data.departments is list && data.departments.size() <= 25))
+        && (!('languagesSpoken' in data) || (data.languagesSpoken is list && data.languagesSpoken.size() <= 30))
+        && (!('insuranceAccepted' in data) || (data.insuranceAccepted is string && data.insuranceAccepted.size() <= 240))
+        && (!('shiftHours' in data) || (data.shiftHours is string && data.shiftHours.size() <= 120))
+        && (!('website' in data) || (data.website is string && data.website.size() <= 240 && (data.website == '' || data.website.matches('^https://.*'))))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 600))
+        && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 12))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -116,7 +169,34 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'department', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'accountType',
+              'department',
+              'phone',
+              'emergencyPhone',
+              'specialization',
+              'licenseNumber',
+              'facilityName',
+              'facilityType',
+              'address',
+              'city',
+              'state',
+              'postalCode',
+              'country',
+              'experienceYears',
+              'consultationFee',
+              'bedCount',
+              'icuBeds',
+              'departments',
+              'languagesSpoken',
+              'insuranceAccepted',
+              'shiftHours',
+              'website',
+              'bio',
+              'preferredLanguage',
+              'updatedAt'
+            ])
           )
         );
       allow delete: if false;

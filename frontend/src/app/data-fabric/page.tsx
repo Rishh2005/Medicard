@@ -83,6 +83,21 @@ interface AdapterStatusView {
   reason: "none" | "env_unset" | "invalid_uri" | "driver_missing" | "unreachable";
 }
 
+interface PublicUserRow {
+  id: string;
+  username: string;
+  displayName: string;
+  role: string;
+  accountType?: "doctor" | "hospital";
+  profile?: {
+    city?: string;
+    state?: string;
+    specialization?: string;
+    facilityType?: string;
+  };
+  createdAt: string;
+}
+
 interface PolyglotSnapshot {
   adapterHealth?: {
     mode: "live" | "mixed" | "mock";
@@ -91,6 +106,7 @@ interface PolyglotSnapshot {
     backends: Record<string, AdapterStatusView>;
   };
   counts: SnapshotCounts;
+  postgresUsers?: PublicUserRow[];
   postgresTransactions: SqlTx[];
   mongoDocuments: MongoDoc[];
   redisKeys: RedisEntry[];
@@ -164,6 +180,12 @@ export default function DataFabricPage() {
   const [toId, setToId] = useState("");
   const [toLabel, setToLabel] = useState("");
   const [toType, setToType] = useState("Facility");
+  const [traverseStartId, setTraverseStartId] = useState("");
+  const [traverseDepth, setTraverseDepth] = useState("2");
+  const [traversalResult, setTraversalResult] = useState<{
+    nodes: NeoNode[];
+    edges: NeoEdge[];
+  } | null>(null);
 
   const defaultActor =
     accountUser?.username || firebaseUser?.email || "clinician";
@@ -323,6 +345,30 @@ export default function DataFabricPage() {
     );
   }
 
+  function handleNeo4jTraverse() {
+    const startId = traverseStartId.trim() || nodes[0]?.id || "";
+    if (!startId) return;
+    void runFabricAction(
+      "neo4j_traverse",
+      { startNodeId: startId, maxDepth: Number(traverseDepth) || 2 },
+      (res) => {
+        if (res.traversal) {
+          setTraversalResult(res.traversal as { nodes: NeoNode[]; edges: NeoEdge[] });
+        }
+      }
+    );
+  }
+
+  function handleMongoDelete(id: string) {
+    void runFabricAction("mongo_delete", { id });
+  }
+
+  function handleRedisDelete(key: string) {
+    void runFabricAction("redis_delete", { key }, () => {
+      setRedisLookupResult(`Deleted key "${key}"`);
+    });
+  }
+
   function handleResetEmpty() {
     requestConfirm({
       title: "Empty all databases?",
@@ -334,6 +380,7 @@ export default function DataFabricPage() {
       onConfirm: async () => {
         await runFabricAction("reset_empty", {}, () => {
           setSearchResults(null);
+          setTraversalResult(null);
           setRedisLookupResult("");
         });
       },
@@ -341,6 +388,7 @@ export default function DataFabricPage() {
   }
 
   const counts = snapshot?.counts;
+  const users = snapshot?.postgresUsers ?? [];
   const nodes = snapshot?.neo4jNodes ?? [];
   const edges = snapshot?.neo4jEdges ?? [];
 
@@ -595,7 +643,18 @@ export default function DataFabricPage() {
                 <li key={doc._id} className="ws-item compact">
                   <div className="ws-item-head">
                     <b>{doc.title}</b>
-                    <small>{doc.collection}</small>
+                    <div className="ws-item-actions" style={{ marginTop: 0 }}>
+                      <small>{doc.collection}</small>
+                      <button
+                        type="button"
+                        className="text-button danger-text"
+                        onClick={() => handleMongoDelete(doc._id)}
+                        disabled={busyAction === "mongo_delete"}
+                        aria-label={`Delete ${doc.title}`}
+                      >
+                        <Trash2 size={12} /> Delete
+                      </button>
+                    </div>
                   </div>
                   <p>{JSON.stringify(doc.data)}</p>
                 </li>
@@ -640,6 +699,27 @@ export default function DataFabricPage() {
               </button>
             </div>
             {redisLookupResult && <small className="executed-badge">{redisLookupResult}</small>}
+            {snapshot && snapshot.redisKeys.length > 0 && (
+              <ul className="ws-list mt-form">
+                {snapshot.redisKeys.slice(0, 5).map((entry) => (
+                  <li key={entry.key} className="ws-item compact">
+                    <div className="ws-item-head">
+                      <b>{entry.key}</b>
+                      <button
+                        type="button"
+                        className="text-button danger-text"
+                        onClick={() => handleRedisDelete(entry.key)}
+                        disabled={busyAction === "redis_delete"}
+                        aria-label={`Delete cache key ${entry.key}`}
+                      >
+                        <Trash2 size={12} /> Delete
+                      </button>
+                    </div>
+                    <p>{JSON.stringify(entry.value).slice(0, 120)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </form>
 
           <form className="ws-form-card mt-form" onSubmit={handleCassandraBatch}>
@@ -811,6 +891,49 @@ export default function DataFabricPage() {
                   })}
                 </svg>
               </div>
+              <div className="ws-form-card mt-form">
+                <p className="eyebrow">Traverse relationships</p>
+                <div className="inline-form">
+                  <select
+                    className="ws-select"
+                    value={traverseStartId}
+                    onChange={(e) => setTraverseStartId(e.target.value)}
+                    aria-label="Start node"
+                  >
+                    <option value="">Select start node…</option>
+                    {nodes.map((node) => (
+                      <option key={node.id} value={node.id}>
+                        {node.label} ({node.id})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="ws-select"
+                    style={{ maxWidth: 100 }}
+                    value={traverseDepth}
+                    onChange={(e) => setTraverseDepth(e.target.value)}
+                    aria-label="Traversal depth"
+                  >
+                    <option value="1">Depth 1</option>
+                    <option value="2">Depth 2</option>
+                    <option value="3">Depth 3</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={handleNeo4jTraverse}
+                    disabled={busyAction === "neo4j_traverse"}
+                  >
+                    Traverse
+                  </button>
+                </div>
+                {traversalResult && (
+                  <small className="executed-badge">
+                    Found {traversalResult.nodes.length} node{traversalResult.nodes.length === 1 ? "" : "s"} &amp; {traversalResult.edges.length} edge{traversalResult.edges.length === 1 ? "" : "s"}
+                  </small>
+                )}
+              </div>
+
               <ul className="ws-list mt-form">
                 {edges.slice(0, 5).map((edge) => (
                   <li key={edge.id} className="ws-item compact">
@@ -824,6 +947,52 @@ export default function DataFabricPage() {
           )}
         </article>
       </div>
+
+      {/* Registered SQL Accounts (sanitized, no password hashes) */}
+      <article className="panel full-span-panel mt-section">
+        <div className="panel-heading">
+          <div className="icon-tile green">
+            <Database size={18} />
+          </div>
+          <div>
+            <h3>Registered SQL Accounts</h3>
+            <p>Doctor and Hospital accounts persisted locally with scrypt hashing (password hashes are never exposed).</p>
+          </div>
+        </div>
+        {users.length === 0 ? (
+          <div className="empty-state-box">
+            <Database size={16} />
+            <p>No local SQL accounts registered yet.</p>
+          </div>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Account / Email</th>
+                  <th>Portal</th>
+                  <th>Specialty / Facility</th>
+                  <th>Location</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.id}>
+                    <td><b>{user.displayName}</b></td>
+                    <td>{user.username}</td>
+                    <td style={{ textTransform: "capitalize" }}>{user.accountType || (user.role === "coordinator" ? "hospital" : "doctor")}</td>
+                    <td>{user.profile?.specialization || user.profile?.facilityType || "—"}</td>
+                    <td>
+                      {[user.profile?.city, user.profile?.state].filter(Boolean).join(", ") || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </article>
     </div>
   );
 }

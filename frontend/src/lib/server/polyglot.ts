@@ -1,15 +1,62 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { getDataDir } from "./config";
 import { ensureDbInitialized, getDatabaseStatusSync } from "./db";
 import { resetLegacyStore } from "./store";
+
+export type AccountType = "doctor" | "hospital";
+
+export interface SqlUserProfile {
+  accountType: AccountType;
+  phone?: string;
+  emergencyPhone?: string;
+  specialization?: string;
+  licenseNumber?: string;
+  department?: string;
+  facilityName?: string;
+  facilityType?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  experienceYears?: number;
+  consultationFee?: string;
+  bedCount?: number;
+  icuBeds?: number;
+  departments?: string[];
+  languagesSpoken?: string[];
+  insuranceAccepted?: string;
+  shiftHours?: string;
+  website?: string;
+  bio?: string;
+  preferredLanguage?: string;
+}
 
 export interface SqlUserRow {
   id: string;
   username: string;
   displayName: string;
   role: "admin" | "clinician" | "coordinator";
+  accountType: AccountType;
+  profile: SqlUserProfile;
   passwordHash: string;
   scopes: string[];
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface PublicSqlUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: "admin" | "clinician" | "coordinator";
+  accountType: AccountType;
+  profile: SqlUserProfile;
+  scopes: string[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SqlTransactionRow {
@@ -105,7 +152,42 @@ interface PolyglotEngineState {
   };
 }
 
-const globalForPolyglot = globalThis as unknown as { __medicardPolyglot?: PolyglotEngineState };
+interface PersistedPolyglotSnapshot {
+  version: 2;
+  postgres: {
+    users: SqlUserRow[];
+    transactions: SqlTransactionRow[];
+    idempotencyKeys: string[];
+  };
+  mongodb: {
+    documents: MongoDocumentRow[];
+  };
+  redis: {
+    cache: RedisCacheEntry[];
+    hits: number;
+    misses: number;
+  };
+  cassandra: {
+    partitions: Array<[string, CassandraEventRow[]]>;
+    totalWrites: number;
+  };
+  elasticsearch: {
+    docs: ElasticDocument[];
+  };
+  neo4j: {
+    nodes: Neo4jNode[];
+    edges: Neo4jRelationship[];
+  };
+}
+
+const globalForPolyglot = globalThis as unknown as {
+  __medicardPolyglot?: PolyglotEngineState;
+  __medicardPolyglotLoaded?: boolean;
+};
+
+function getPolyglotFile(): string {
+  return path.join(getDataDir(), "polyglot-store.json");
+}
 
 function createEmptyPolyglotState(): PolyglotEngineState {
   return {
@@ -137,22 +219,182 @@ function createEmptyPolyglotState(): PolyglotEngineState {
   };
 }
 
+// Unicode-aware tokenizer supporting English and all 22 Indian scripts (Devanagari, Bengali, Tamil, Telugu, Urdu, etc.)
+function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}_-]+/u)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+}
+
+function rebuildInvertedIndex(state: PolyglotEngineState): void {
+  state.elasticsearch.invertedIndex.clear();
+  for (const doc of Array.from(state.elasticsearch.docs.values())) {
+    const tokens = tokenize(`${doc.title} ${doc.body} ${doc.tags.join(" ")} ${doc.source}`);
+    for (const tok of tokens) {
+      let bucket = state.elasticsearch.invertedIndex.get(tok);
+      if (!bucket) {
+        bucket = new Set();
+        state.elasticsearch.invertedIndex.set(tok, bucket);
+      }
+      bucket.add(doc.id);
+    }
+  }
+}
+
+function pruneExpiredRedis(state: PolyglotEngineState): void {
+  const now = Date.now();
+  for (const [k, entry] of Array.from(state.redis.cache.entries())) {
+    if (entry.expiresAt !== null && entry.expiresAt <= now) {
+      state.redis.cache.delete(k);
+    }
+  }
+}
+
+function loadPolyglotFromDisk(): PolyglotEngineState {
+  const filePath = getPolyglotFile();
+  try {
+    if (!fs.existsSync(filePath)) return createEmptyPolyglotState();
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PersistedPolyglotSnapshot>;
+    const state = createEmptyPolyglotState();
+
+    if (Array.isArray(parsed.postgres?.users)) {
+      for (const u of parsed.postgres.users) {
+        if (!u?.username) continue;
+        const normalized = String(u.username).trim().toLowerCase();
+        const acctType: AccountType = u.accountType === "hospital" ? "hospital" : "doctor";
+        state.postgres.users.set(normalized, {
+          ...u,
+          username: normalized,
+          accountType: acctType,
+          profile: u.profile && typeof u.profile === "object" ? { ...u.profile, accountType: acctType } : { accountType: acctType },
+          createdAt: u.createdAt || new Date().toISOString(),
+          updatedAt: u.updatedAt || u.createdAt || new Date().toISOString(),
+        });
+      }
+    }
+    if (Array.isArray(parsed.postgres?.transactions)) {
+      state.postgres.transactions = parsed.postgres.transactions.slice(0, 500);
+    }
+    if (Array.isArray(parsed.postgres?.idempotencyKeys)) {
+      state.postgres.idempotencyKeys = new Set(parsed.postgres.idempotencyKeys.slice(-1000));
+    }
+    if (Array.isArray(parsed.mongodb?.documents)) {
+      state.mongodb.documents = parsed.mongodb.documents.slice(0, 500);
+    }
+    if (Array.isArray(parsed.redis?.cache)) {
+      for (const entry of parsed.redis.cache) {
+        if (entry?.key && (entry.expiresAt === null || entry.expiresAt > Date.now())) {
+          state.redis.cache.set(entry.key, entry);
+        }
+      }
+      state.redis.hits = Number(parsed.redis?.hits) || 0;
+      state.redis.misses = Number(parsed.redis?.misses) || 0;
+    }
+    if (Array.isArray(parsed.cassandra?.partitions)) {
+      for (const [pk, list] of parsed.cassandra.partitions) {
+        if (typeof pk === "string" && Array.isArray(list)) {
+          state.cassandra.partitions.set(pk, list.slice(0, 500));
+        }
+      }
+      state.cassandra.totalWrites = Number(parsed.cassandra?.totalWrites) || 0;
+    }
+    if (Array.isArray(parsed.elasticsearch?.docs)) {
+      for (const d of parsed.elasticsearch.docs) {
+        if (d?.id) state.elasticsearch.docs.set(d.id, d);
+      }
+      rebuildInvertedIndex(state);
+    }
+    if (Array.isArray(parsed.neo4j?.nodes)) {
+      for (const n of parsed.neo4j.nodes) {
+        if (n?.id) state.neo4j.nodes.set(n.id, n);
+      }
+    }
+    if (Array.isArray(parsed.neo4j?.edges)) {
+      state.neo4j.edges = parsed.neo4j.edges.slice(0, 500);
+    }
+    return state;
+  } catch {
+    return createEmptyPolyglotState();
+  }
+}
+
+export function persistPolyglot(): void {
+  const state = globalForPolyglot.__medicardPolyglot;
+  if (!state) return;
+  pruneExpiredRedis(state);
+  const snapshot: PersistedPolyglotSnapshot = {
+    version: 2,
+    postgres: {
+      users: Array.from(state.postgres.users.values()),
+      transactions: state.postgres.transactions.slice(0, 500),
+      idempotencyKeys: Array.from(state.postgres.idempotencyKeys).slice(-1000),
+    },
+    mongodb: {
+      documents: state.mongodb.documents.slice(0, 500),
+    },
+    redis: {
+      cache: Array.from(state.redis.cache.values()).slice(0, 500),
+      hits: state.redis.hits,
+      misses: state.redis.misses,
+    },
+    cassandra: {
+      partitions: Array.from(state.cassandra.partitions.entries()).map(([k, v]) => [k, v.slice(0, 200)]),
+      totalWrites: state.cassandra.totalWrites,
+    },
+    elasticsearch: {
+      docs: Array.from(state.elasticsearch.docs.values()).slice(-1000),
+    },
+    neo4j: {
+      nodes: Array.from(state.neo4j.nodes.values()).slice(0, 300),
+      edges: state.neo4j.edges.slice(0, 500),
+    },
+  };
+  try {
+    const filePath = getPolyglotFile();
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(snapshot), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } catch {
+    // Ignore read-only filesystem errors
+  }
+}
+
 export function getPolyglot(): PolyglotEngineState {
   ensureDbInitialized();
-  if (!globalForPolyglot.__medicardPolyglot) {
-    globalForPolyglot.__medicardPolyglot = createEmptyPolyglotState();
+  if (!globalForPolyglot.__medicardPolyglot || !globalForPolyglot.__medicardPolyglotLoaded) {
+    globalForPolyglot.__medicardPolyglot = loadPolyglotFromDisk();
+    globalForPolyglot.__medicardPolyglotLoaded = true;
   }
   return globalForPolyglot.__medicardPolyglot;
 }
 
 export function resetAllDataStores(includeUsers = false): void {
-  const existingUsers = globalForPolyglot.__medicardPolyglot?.postgres.users;
+  const existingUsers = getPolyglot().postgres.users;
   const fresh = createEmptyPolyglotState();
-  if (!includeUsers && existingUsers) {
+  if (!includeUsers) {
     fresh.postgres.users = existingUsers;
   }
   globalForPolyglot.__medicardPolyglot = fresh;
+  globalForPolyglot.__medicardPolyglotLoaded = true;
+  persistPolyglot();
   resetLegacyStore();
+}
+
+export function toPublicSqlUser(row: SqlUserRow): PublicSqlUser {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.displayName,
+    role: row.role,
+    accountType: row.accountType,
+    profile: row.profile,
+    scopes: row.scopes,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 
 // --- Security helper: Block MongoDB $ operator injection and prototype keys ---
@@ -233,6 +475,7 @@ export function runSqlTransaction<T>(
       tags: ["postgres", "sql", tx.tableName, tx.operation],
     });
 
+    persistPolyglot();
     return { tx, result, deduplicated: false };
   } catch (err) {
     const failedTx: SqlTransactionRow = {
@@ -248,31 +491,83 @@ export function runSqlTransaction<T>(
       createdAt: new Date().toISOString(),
     };
     pg.transactions.unshift(failedTx);
+    persistPolyglot();
     throw err;
   }
 }
 
-export function registerSqlUser(user: Omit<SqlUserRow, "id" | "createdAt">): SqlUserRow {
+export function registerSqlUser(
+  user: Omit<SqlUserRow, "id" | "createdAt" | "updatedAt">
+): SqlUserRow {
   const pg = getPolyglot().postgres;
   const normalized = user.username.trim().toLowerCase();
   if (pg.users.has(normalized)) {
     throw new Error("Account username already exists.");
   }
+  const now = new Date().toISOString();
   const row: SqlUserRow = {
     id: `usr_${crypto.randomUUID().slice(0, 12)}`,
     username: normalized,
     displayName: user.displayName.trim().slice(0, 120) || normalized,
     role: user.role,
+    accountType: user.accountType === "hospital" ? "hospital" : "doctor",
+    profile: {
+      ...user.profile,
+      accountType: user.accountType === "hospital" ? "hospital" : "doctor",
+    },
     passwordHash: user.passwordHash,
     scopes: user.scopes,
-    createdAt: new Date().toISOString(),
+    createdAt: now,
+    updatedAt: now,
   };
   pg.users.set(normalized, row);
+  persistPolyglot();
   return row;
+}
+
+export function updateSqlUserProfile(
+  username: string,
+  updates: {
+    displayName?: string;
+    profile?: Partial<SqlUserProfile>;
+    accountType?: AccountType;
+  }
+): SqlUserRow | null {
+  const pg = getPolyglot().postgres;
+  const normalized = username.trim().toLowerCase();
+  const existing = pg.users.get(normalized);
+  if (!existing) return null;
+
+  const nextType: AccountType =
+    updates.accountType === "hospital" || updates.accountType === "doctor"
+      ? updates.accountType
+      : existing.accountType;
+
+  const updated: SqlUserRow = {
+    ...existing,
+    displayName: updates.displayName?.trim().slice(0, 120) || existing.displayName,
+    accountType: nextType,
+    profile: {
+      ...existing.profile,
+      ...updates.profile,
+      accountType: nextType,
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  pg.users.set(normalized, updated);
+  persistPolyglot();
+  return updated;
 }
 
 export function findSqlUser(username: string): SqlUserRow | undefined {
   return getPolyglot().postgres.users.get(username.trim().toLowerCase());
+}
+
+export function listPublicSqlUsers(): PublicSqlUser[] {
+  return Array.from(getPolyglot().postgres.users.values())
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 50)
+    .map(toPublicSqlUser);
 }
 
 export function countSqlUsers(): number {
@@ -319,7 +614,20 @@ export function insertMongoDocument(input: {
     tags: ["mongodb", docRow.collection, ...cleanTags],
   });
 
+  persistPolyglot();
   return docRow;
+}
+
+export function deleteMongoDocument(id: string): boolean {
+  const state = getPolyglot();
+  const idx = state.mongodb.documents.findIndex((d) => d._id === id);
+  if (idx === -1) return false;
+  state.mongodb.documents.splice(idx, 1);
+  state.elasticsearch.docs.delete(`mongo:${id}`);
+  rebuildInvertedIndex(state);
+  redisInvalidatePrefix("search:");
+  persistPolyglot();
+  return true;
 }
 
 // --- 3. Redis Speed Cache ---
@@ -333,6 +641,7 @@ export function redisSet(key: string, value: unknown, ttlSeconds = 120): RedisCa
     createdAt: new Date().toISOString(),
   };
   getPolyglot().redis.cache.set(cleanKey, entry);
+  persistPolyglot();
   return entry;
 }
 
@@ -346,10 +655,17 @@ export function redisGet<T = unknown>(key: string): { hit: boolean; value: T | n
   if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
     r.cache.delete(key.trim());
     r.misses += 1;
+    persistPolyglot();
     return { hit: false, value: null };
   }
   r.hits += 1;
   return { hit: true, value: entry.value as T };
+}
+
+export function redisDeleteKey(key: string): boolean {
+  const removed = getPolyglot().redis.cache.delete(key.trim());
+  if (removed) persistPolyglot();
+  return removed;
 }
 
 export function redisInvalidatePrefix(prefix: string): number {
@@ -361,6 +677,7 @@ export function redisInvalidatePrefix(prefix: string): number {
       removed++;
     }
   }
+  if (removed > 0) persistPolyglot();
   return removed;
 }
 
@@ -401,6 +718,7 @@ export function cassandraWriteEvent(input: {
     });
   }
 
+  persistPolyglot();
   return row;
 }
 
@@ -419,15 +737,7 @@ export function cassandraWriteBatch(
   );
 }
 
-// --- 5. Elasticsearch Full-Text & Fuzzy Inverted Index ---
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^a-z0-9_-]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
-}
-
+// --- 5. Elasticsearch Full-Text & Unicode Inverted Index ---
 export function indexInElasticsearch(input: Omit<ElasticDocument, "createdAt">): ElasticDocument {
   const es = getPolyglot().elasticsearch;
   const doc: ElasticDocument = {
@@ -450,6 +760,7 @@ export function indexInElasticsearch(input: Omit<ElasticDocument, "createdAt">):
   }
 
   redisInvalidatePrefix("search:");
+  persistPolyglot();
   return doc;
 }
 
@@ -489,7 +800,6 @@ export function searchElasticsearch(
       if (hayTitle.includes(qt)) score += 4;
       if (hayTags.includes(qt)) score += 3;
       if (hayBody.includes(qt)) score += 1.5;
-      // Prefix match fallback
       if (es.invertedIndex.get(qt)?.has(doc.id)) score += 1;
     }
     if (score > 0) {
@@ -563,6 +873,7 @@ export function neo4jUpsertRelation(input: {
     });
   }
 
+  persistPolyglot();
   return { from: fromNode, to: toNode, edge };
 }
 
@@ -605,6 +916,7 @@ export function neo4jTraverse(startNodeId: string, maxDepth = 2) {
 
 export function getPolyglotSnapshot() {
   const state = getPolyglot();
+  pruneExpiredRedis(state);
   const cassandraList = Array.from(state.cassandra.partitions.values()).flat();
   const adapterHealth = getDatabaseStatusSync();
   return {
@@ -622,6 +934,7 @@ export function getPolyglotSnapshot() {
       neo4jNodes: state.neo4j.nodes.size,
       neo4jEdges: state.neo4j.edges.length,
     },
+    postgresUsers: listPublicSqlUsers(),
     postgresTransactions: state.postgres.transactions.slice(0, 20),
     mongoDocuments: state.mongodb.documents.slice(0, 20),
     redisKeys: Array.from(state.redis.cache.values()).slice(0, 25),

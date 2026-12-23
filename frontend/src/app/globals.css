@@ -51,7 +51,7 @@ body {
   margin: 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: var(--font-sans), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans), "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Gujarati", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", "Nirmala UI", "Mangal", system-ui, -apple-system, sans-serif;
   font-size: 14px;
   line-height: 1.55;
   letter-spacing: 0.005em;
@@ -2300,3 +2300,511 @@ a.emergency-dial-cell span {
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================
+   Doctor / Hospital Auth Portal & Language Bar
+   ============================================================ */
+
+.login-form-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+
+.login-top-utility {
+  width: 100%;
+  max-width: 490px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.auth-lang-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.auth-lang-picker select {
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+  max-width: 210px;
+}
+
+.auth-lang-picker select option,
+.auth-lang-picker select optgroup {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.portal-type-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 18px 0 16px;
+}
+
+.portal-type-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-out), background 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.portal-type-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.portal-type-card.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.portal-type-icon {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-secondary);
+}
+
+.portal-type-card.active .portal-type-icon {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+}
+
+.portal-type-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.portal-type-text strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.portal-type-text span {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.auth-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.auth-advanced-details {
+  margin-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+
+.auth-advanced-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.auth-advanced-details summary:hover {
+  color: var(--text-primary);
+}
+
+.auth-advanced-form {
+  margin-top: 10px;
+}
+
+/* ============================================================
+   Profile Page
+   ============================================================ */
+
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.profile-completion-readout {
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.profile-completion-readout strong {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.completion-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.completion-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 260ms var(--ease-out);
+}
+
+.profile-hero-band {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.profile-avatar-lg {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.profile-hero-info {
+  flex: 1;
+  min-width: 220px;
+}
+
+.profile-hero-name-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.profile-hero-name-row h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.profile-role-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.profile-hero-info p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+
+.profile-hero-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.muted-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.profile-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.profile-section .section-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  color: var(--accent);
+}
+
+.profile-section .section-heading h2 {
+  margin: 0;
+  font-size: 15.5px;
+  color: var(--text-primary);
+}
+
+.profile-section .section-heading p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+}
+
+.profile-type-switcher {
+  margin: 0;
+}
+
+.profile-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.profile-grid-2 label,
+.profile-full-field,
+.profile-lang-default {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.profile-grid-2 .span-2 {
+  grid-column: 1 / -1;
+}
+
+.profile-grid-2 input,
+.profile-grid-2 textarea,
+.profile-full-field input,
+.profile-lang-default select {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.profile-grid-2 input:focus,
+.profile-grid-2 textarea:focus,
+.profile-full-field input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.profile-checkbox-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.profile-toggle-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.profile-toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), background 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.profile-toggle-item small {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.profile-toggle-item:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.profile-toggle-item.selected {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.profile-toggle-item.selected small {
+  color: var(--accent);
+}
+
+.profile-save-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+
+.security-status-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 150ms var(--ease-out), background 150ms var(--ease-out);
+}
+
+.security-status-link:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-surface-hover);
+}
+
+.success-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: var(--semantic-ok-soft);
+  color: var(--semantic-ok);
+  font-size: 13px;
+}
+
+.data-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.data-table th,
+.data-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.data-table th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.data-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   RTL Support (Urdu, Kashmiri, Sindhi)
+   ============================================================ */
+
+[dir="rtl"] .sidebar {
+  left: auto;
+  right: 0;
+  border-right: none;
+  border-left: 1px solid var(--border-hairline);
+}
+
+[dir="rtl"] .main-content {
+  margin-left: 0;
+  margin-right: 248px;
+}
+
+[dir="rtl"] .portal-type-card,
+[dir="rtl"] .data-table th,
+[dir="rtl"] .data-table td {
+  text-align: right;
+}
+
+[dir="rtl"] .profile-completion-readout,
+[dir="rtl"] .profile-hero-meta {
+  text-align: left;
+  align-items: flex-start;
+}
+
+@media (max-width: 1080px) {
+  [dir="rtl"] .main-content {
+    margin-right: 216px;
+  }
+}
+
+@media (max-width: 720px) {
+  .portal-type-grid,
+  .auth-form-grid,
+  .profile-grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  [dir="rtl"] .main-content {
+    margin-right: 0;
+  }
+}
+

@@ -15,6 +15,13 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
 import {
+  type AppLanguage,
+  ENGLISH_LANGUAGE,
+  INDIAN_LANGUAGES,
+  INTL_LANGUAGES,
+} from "@/lib/i18n/languages";
+import { getTranslations } from "@/lib/i18n/translations";
+import {
   DESTINATION_EMERGENCIES,
   EMPTY_TRAVELER_CARD,
   MEDICAL_PHRASEBOOK,
@@ -48,8 +55,9 @@ export default function TravelKitPage() {
     setDestinationCountry,
   } = useMediCard();
 
+  const t = getTranslations(preferredLanguage);
   const [phraseCategory, setPhraseCategory] = useState<string>("All");
-  const [phraseLang, setPhraseLang] = useState<TravelerLang>("ja");
+  const [phraseLang, setPhraseLang] = useState<TravelerLang>("hi");
   const [fullscreenPhrase, setFullscreenPhrase] = useState<MedicalPhraseItem | null>(null);
   const [copiedText, setCopiedText] = useState("");
   const [now, setNow] = useState<Date>(() => new Date());
@@ -60,7 +68,7 @@ export default function TravelKitPage() {
   const destination = useMemo(
     () =>
       DESTINATION_EMERGENCIES.find((d) => d.code === destinationCountry) ??
-      DESTINATION_EMERGENCIES[1],
+      DESTINATION_EMERGENCIES[0],
     [destinationCountry]
   );
 
@@ -149,14 +157,12 @@ export default function TravelKitPage() {
     <div className="workspace-page-stack">
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">Traveler aid</p>
-          <h1>Emergency &amp; traveler kit</h1>
-          <p className="muted">
-            Instant local emergency numbers, destination-vs-home timezone clock, show-to-doctor medical phrases, and an offline emergency card stored privately on this device.
-          </p>
+          <p className="eyebrow">{t.travel.eyebrow}</p>
+          <h1>{t.travel.title}</h1>
+          <p className="muted">{t.travel.subtitle}</p>
         </div>
         <Link href="/care-network" className="secondary-button">
-          Find nearby clinics
+          {t.travel.findClinics}
         </Link>
       </div>
 
@@ -164,7 +170,7 @@ export default function TravelKitPage() {
       <article className="panel">
         <div className="traveler-controls-grid">
           <label className="traveler-field">
-            <span>Destination country</span>
+            <span>{t.travel.destCountry}</span>
             <select
               className="ws-select"
               value={destinationCountry}
@@ -179,30 +185,40 @@ export default function TravelKitPage() {
           </label>
 
           <label className="traveler-field">
-            <span>App &amp; AI reply language</span>
+            <span>{t.travel.appLanguage}</span>
             <select
               className="ws-select"
               value={preferredLanguage}
-              onChange={(e) => setPreferredLanguage(e.target.value as TravelerLang)}
+              onChange={(e) => setPreferredLanguage(e.target.value as AppLanguage)}
             >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.nativeLabel} — {lang.label}
-                </option>
-              ))}
+              <option value={ENGLISH_LANGUAGE.code}>English</option>
+              <optgroup label="Indian Languages (22)">
+                {INDIAN_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.nativeLabel} — {lang.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="International">
+                {INTL_LANGUAGES.map((lang) => (
+                  <option key={lang.code} value={lang.code}>
+                    {lang.nativeLabel} — {lang.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
 
           <div className="traveler-clock-block">
             <span className="traveler-clock-label">
-              <Clock size={13} /> {destination.country} time
+              <Clock size={13} /> {destination.country} ({t.travel.localTime})
             </span>
             <b className="tabular-nums">{formatClock(now, destination.timezone)}</b>
           </div>
 
           <div className="traveler-clock-block">
             <span className="traveler-clock-label">
-              <Globe size={13} /> Your device time
+              <Globe size={13} /> {t.travel.deviceTime}
             </span>
             <b className="tabular-nums">{formatClock(now)}</b>
           </div>
@@ -212,29 +228,29 @@ export default function TravelKitPage() {
       {/* Emergency Dial Numbers */}
       <div className="engine-summary-strip emergency-strip">
         <a href={`tel:${destination.ambulance}`} className="emergency-dial-cell">
-          <b>Ambulance · {destination.country}</b>
+          <b>{t.travel.ambulance} · {destination.country}</b>
           <span className="tabular-nums">
             <Phone size={15} /> {destination.ambulance}
           </span>
         </a>
         <a href={`tel:${destination.police}`} className="emergency-dial-cell">
-          <b>Police</b>
+          <b>{t.travel.police}</b>
           <span className="tabular-nums">
             <Phone size={15} /> {destination.police}
           </span>
         </a>
         <a href={`tel:${destination.fire}`} className="emergency-dial-cell">
-          <b>Fire</b>
+          <b>{t.travel.fire}</b>
           <span className="tabular-nums">
             <Phone size={15} /> {destination.fire}
           </span>
         </a>
         <div className="emergency-dial-cell static-cell">
-          <b>Medical helpline</b>
+          <b>{t.travel.helpline}</b>
           <span>{destination.medicalHelpline}</span>
         </div>
         <div className="emergency-dial-cell static-cell">
-          <b>Local billing currency</b>
+          <b>{t.travel.currency}</b>
           <span>{destination.currency} · Itemized receipt advised</span>
         </div>
       </div>
@@ -242,7 +258,7 @@ export default function TravelKitPage() {
       <div className="notice-banner">
         <ShieldCheck size={18} />
         <p>
-          <b>{destination.country} guidance:</b> {destination.notes}
+          <b>{destination.country} · {t.travel.guidanceSuffix}:</b> {destination.notes}
         </p>
       </div>
 
@@ -251,21 +267,31 @@ export default function TravelKitPage() {
         <article className="panel">
           <div className="panel-heading workspace-hub-header">
             <div>
-              <h3>Show-to-doctor phrasebook</h3>
-              <p>Select the local language and tap expand to hand your phone directly to clinic staff.</p>
+              <h3>{t.travel.phrasebookTitle}</h3>
+              <p>{t.travel.phrasebookSub}</p>
             </div>
             <select
               className="ws-select"
-              style={{ width: 150 }}
+              style={{ width: 175 }}
               aria-label="Local phrase language"
               value={phraseLang}
               onChange={(e) => setPhraseLang(e.target.value as TravelerLang)}
             >
-              {SUPPORTED_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.nativeLabel}
-                </option>
-              ))}
+              <option value={ENGLISH_LANGUAGE.code}>English</option>
+              <optgroup label="Indian Languages (22)">
+                {INDIAN_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel} — {l.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="International">
+                {INTL_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.nativeLabel} — {l.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </div>
 

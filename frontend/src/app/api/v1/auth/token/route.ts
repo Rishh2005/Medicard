@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   try {
     payload = await request.json();
   } catch {
-    return NextResponse.json({ error: "invalid_credentials" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: "Invalid credentials." }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
 
   if (
@@ -47,15 +47,19 @@ export async function POST(request: NextRequest) {
     typeof (payload as Record<string, unknown>).username !== "string" ||
     typeof (payload as Record<string, unknown>).password !== "string"
   ) {
-    return NextResponse.json({ error: "invalid_credentials" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ error: "Invalid credentials." }, { status: 401, headers: { "Cache-Control": "no-store" } });
   }
 
-  const { username, password } = payload as { username: string; password: string };
+  const { username, password, accountType } = payload as {
+    username: string;
+    password: string;
+    accountType?: string;
+  };
   const cleanUser = username.trim().toLowerCase();
   const limitKey = getRateLimitKey(request, cleanUser);
   if (isRateLimited(limitKey)) {
     return NextResponse.json(
-      { error: "too_many_attempts" },
+      { error: "Too many failed attempts. Please wait 15 minutes and try again." },
       { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "900" } }
     );
   }
@@ -64,20 +68,44 @@ export async function POST(request: NextRequest) {
   const authResult = authenticateUser(cleanUser, password, config.AUTH_USERS);
   if (!authResult) {
     recordFailure(limitKey);
-    return NextResponse.json({ error: "invalid_credentials" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(
+      { error: "Invalid email/username or password." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
   loginFailures.delete(limitKey);
 
-  redisSet(`session:profile:${cleanUser}`, {
-    displayName: authResult.displayName || cleanUser,
-    role: authResult.role || "clinician",
-  }, 600);
+  const actualType = authResult.accountType === "hospital" ? "hospital" : "doctor";
+  if (
+    (accountType === "doctor" || accountType === "hospital") &&
+    accountType !== actualType
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          actualType === "hospital"
+            ? "This account is registered as a Hospital. Please switch to Hospital sign-in."
+            : "This account is registered as a Doctor. Please switch to Doctor sign-in.",
+      },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  redisSet(
+    `session:profile:${cleanUser}`,
+    {
+      displayName: authResult.displayName || cleanUser,
+      role: authResult.role || "clinician",
+      accountType: actualType,
+    },
+    600
+  );
 
   cassandraWriteEvent({
     partitionKey: "auth-events",
     eventType: "PASSWORD_SIGN_IN",
     actor: cleanUser,
-    payload: { role: authResult.role || "clinician" },
+    payload: { role: authResult.role || "clinician", accountType: actualType },
   });
 
   return NextResponse.json(
@@ -89,6 +117,8 @@ export async function POST(request: NextRequest) {
         username: cleanUser,
         displayName: authResult.displayName || cleanUser,
         role: authResult.role || "clinician",
+        accountType: actualType,
+        profile: authResult.profile,
         scopes: authResult.scopes,
       },
     },

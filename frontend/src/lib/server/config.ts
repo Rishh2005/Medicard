@@ -1,9 +1,12 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 
 export interface AuthUserAccount {
   password_hash: string;
   scopes: string[];
   role?: string;
+  accountType?: "doctor" | "hospital";
   displayName?: string;
 }
 
@@ -28,6 +31,63 @@ const ALLOWED_SCOPES = new Set([
   "identity:verify",
 ]);
 
+interface PersistedDevKeys {
+  secretKey: string;
+  patientHmacKey: string;
+  dataEncryptionKey: string;
+  identityPublicKey: string;
+  identityPrivateKey: string;
+}
+
+export function getDataDir(): string {
+  const dir = path.join(process.cwd(), ".medicard-data");
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch {
+    // Fallback if filesystem is read-only
+  }
+  return dir;
+}
+
+function loadOrCreateDevKeys(): PersistedDevKeys {
+  const keyFile = path.join(getDataDir(), "runtime-keys.json");
+  try {
+    if (fs.existsSync(keyFile)) {
+      const parsed = JSON.parse(fs.readFileSync(keyFile, "utf8")) as Partial<PersistedDevKeys>;
+      if (
+        parsed.secretKey &&
+        parsed.patientHmacKey &&
+        parsed.dataEncryptionKey &&
+        parsed.identityPublicKey &&
+        parsed.identityPrivateKey
+      ) {
+        return parsed as PersistedDevKeys;
+      }
+    }
+  } catch {
+    // Regenerate safely if unreadable
+  }
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const generated: PersistedDevKeys = {
+    secretKey: crypto.randomBytes(48).toString("base64url"),
+    patientHmacKey: crypto.randomBytes(48).toString("base64url"),
+    dataEncryptionKey: crypto.randomBytes(32).toString("base64url"),
+    identityPublicKey: spki.subarray(-32).toString("base64url"),
+    identityPrivateKey: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
+  };
+
+  try {
+    const tmp = `${keyFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(generated, null, 2), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, keyFile);
+  } catch {
+    // Keep ephemeral in-memory keys if disk is read-only
+  }
+  return generated;
+}
+
 function parseUsersJson(raw: string | undefined): Record<string, AuthUserAccount> | null {
   if (!raw || !raw.trim()) return null;
   try {
@@ -46,9 +106,12 @@ function parseUsersJson(raw: string | undefined): Record<string, AuthUserAccount
         acct.scopes.length > 0 &&
         acct.scopes.every((s) => typeof s === "string" && ALLOWED_SCOPES.has(s))
       ) {
-        result[username] = {
+        result[username.trim().toLowerCase()] = {
           password_hash: acct.password_hash,
           scopes: acct.scopes as string[],
+          role: typeof acct.role === "string" ? acct.role : "clinician",
+          accountType: acct.accountType === "hospital" ? "hospital" : "doctor",
+          displayName: typeof acct.displayName === "string" ? acct.displayName : username,
         };
       }
     }
@@ -65,33 +128,39 @@ export function getConfig(): MediCardConfig {
     return globalForConfig.__medicardConfig;
   }
 
+  const devKeys =
+    !process.env.JWT_SECRET ||
+    !process.env.PATIENT_HMAC_KEY ||
+    !process.env.DATA_ENCRYPTION_KEY ||
+    !process.env.IDENTITY_PUBLIC_KEY
+      ? loadOrCreateDevKeys()
+      : null;
+
   const secretKey =
     process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32
       ? process.env.JWT_SECRET
-      : crypto.randomBytes(48).toString("base64url");
+      : devKeys!.secretKey;
 
   const patientHmacKey =
     process.env.PATIENT_HMAC_KEY && process.env.PATIENT_HMAC_KEY.length >= 32
       ? process.env.PATIENT_HMAC_KEY
-      : crypto.randomBytes(48).toString("base64url");
+      : devKeys!.patientHmacKey;
 
   const dataEncryptionKey =
     process.env.DATA_ENCRYPTION_KEY && process.env.DATA_ENCRYPTION_KEY.trim().length > 0
       ? process.env.DATA_ENCRYPTION_KEY.trim()
-      : crypto.randomBytes(32).toString("base64url");
+      : devKeys!.dataEncryptionKey;
 
   let identityPublicKey = process.env.IDENTITY_PUBLIC_KEY?.trim() || "";
   let identityPrivateKey: string | null = process.env.IDENTITY_PRIVATE_KEY?.trim() || null;
 
   if (!identityPublicKey) {
-    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
-    const spki = publicKey.export({ format: "der", type: "spki" });
-    identityPublicKey = spki.subarray(-32).toString("base64url");
-    identityPrivateKey = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    identityPublicKey = devKeys!.identityPublicKey;
+    identityPrivateKey = devKeys!.identityPrivateKey;
   }
 
-  const parsedTtl = Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || "900", 10);
-  const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 60 && parsedTtl <= 3600 ? parsedTtl : 900;
+  const parsedTtl = Number.parseInt(process.env.ACCESS_TOKEN_TTL_SECONDS || "3600", 10);
+  const ttl = Number.isFinite(parsedTtl) && parsedTtl >= 60 && parsedTtl <= 86400 ? parsedTtl : 3600;
 
   const envUsers = parseUsersJson(process.env.MEDICARD_AUTH_USERS_JSON);
 

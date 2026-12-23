@@ -283,13 +283,50 @@ export interface WorkspaceLinkRecord {
   createdAt?: unknown;
 }
 
+export interface UserProfileData {
+  ownerId: string;
+  displayName: string;
+  role: "clinician" | "doctor" | "hospital";
+  accountType?: "doctor" | "hospital";
+  department?: string;
+  phone?: string;
+  emergencyPhone?: string;
+  specialization?: string;
+  licenseNumber?: string;
+  facilityName?: string;
+  facilityType?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  experienceYears?: number;
+  consultationFee?: string;
+  bedCount?: number;
+  icuBeds?: number;
+  departments?: string[];
+  languagesSpoken?: string[];
+  insuranceAccepted?: string;
+  shiftHours?: string;
+  website?: string;
+  bio?: string;
+  preferredLanguage?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 const pendingProfileSync = new Map<string, Promise<void>>();
 const syncedProfileKeys = new Map<string, string>();
 
-export async function ensureUserProfile(user: User): Promise<void> {
+export async function ensureUserProfile(
+  user: User,
+  accountType?: "doctor" | "hospital"
+): Promise<void> {
   if (!VALID_ID_REGEX.test(user.uid)) return;
-  const displayName = (user.displayName || user.email || "MediCard Clinician").trim().slice(0, 120) || "MediCard Clinician";
-  const cacheKey = `${user.uid}:${displayName}`;
+  const displayName =
+    (user.displayName || user.email || "MediCard Clinician").trim().slice(0, 120) ||
+    "MediCard Clinician";
+  const cacheKey = `${user.uid}:${displayName}:${accountType || ""}`;
   if (syncedProfileKeys.get(user.uid) === cacheKey) return;
 
   const existingPromise = pendingProfileSync.get(user.uid);
@@ -307,16 +344,23 @@ export async function ensureUserProfile(user: User): Promise<void> {
           ownerId: user.uid,
           displayName,
           role: "clinician",
+          ...(accountType ? { accountType } : { accountType: "doctor" }),
+          country: "India",
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
         const data = snap.data();
-        if (data?.ownerId === user.uid && data?.displayName !== displayName) {
-          await updateDoc(ref, {
-            displayName,
-            updatedAt: serverTimestamp(),
-          });
+        const patch: Record<string, unknown> = {};
+        if (data?.ownerId === user.uid && data?.displayName !== displayName && !data?.displayName) {
+          patch.displayName = displayName;
+        }
+        if (accountType && !data?.accountType) {
+          patch.accountType = accountType;
+        }
+        if (Object.keys(patch).length > 0) {
+          patch.updatedAt = serverTimestamp();
+          await setDoc(ref, patch, { merge: true });
         }
       }
       syncedProfileKeys.set(user.uid, cacheKey);
@@ -329,6 +373,96 @@ export async function ensureUserProfile(user: User): Promise<void> {
 
   pendingProfileSync.set(user.uid, syncTask);
   return syncTask;
+}
+
+export async function getUserProfile(uid: string): Promise<UserProfileData | null> {
+  if (!VALID_ID_REGEX.test(uid)) return null;
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, "users", uid));
+    if (!snap.exists()) return null;
+    return snap.data() as UserProfileData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserProfile(
+  uid: string,
+  patch: Omit<UserProfileData, "ownerId" | "role" | "createdAt" | "updatedAt">
+): Promise<void> {
+  if (!VALID_ID_REGEX.test(uid)) {
+    throw new Error("Invalid user identifier.");
+  }
+  const path = `users/${uid}`;
+  const ref = doc(db, "users", uid);
+  const cleanPayload: Record<string, unknown> = {
+    displayName: (patch.displayName || "MediCard User").trim().slice(0, 120),
+    accountType: patch.accountType === "hospital" ? "hospital" : "doctor",
+    updatedAt: serverTimestamp(),
+  };
+
+  const stringFields: Array<[keyof typeof patch, number]> = [
+    ["department", 120],
+    ["phone", 40],
+    ["emergencyPhone", 40],
+    ["specialization", 120],
+    ["licenseNumber", 80],
+    ["facilityName", 160],
+    ["facilityType", 100],
+    ["address", 240],
+    ["city", 100],
+    ["state", 100],
+    ["postalCode", 24],
+    ["country", 80],
+    ["consultationFee", 40],
+    ["insuranceAccepted", 240],
+    ["shiftHours", 120],
+    ["bio", 600],
+    ["preferredLanguage", 12],
+  ];
+  for (const [key, maxLen] of stringFields) {
+    const v = patch[key];
+    if (typeof v === "string") {
+      cleanPayload[key] = v.trim().slice(0, maxLen);
+    }
+  }
+  if (typeof patch.website === "string") {
+    const trimmed = patch.website.trim().slice(0, 240);
+    cleanPayload.website = trimmed.startsWith("https://") ? trimmed : "";
+  }
+  if (typeof patch.experienceYears === "number" && Number.isFinite(patch.experienceYears)) {
+    cleanPayload.experienceYears = Math.max(0, Math.min(80, Math.round(patch.experienceYears)));
+  }
+  if (typeof patch.bedCount === "number" && Number.isFinite(patch.bedCount)) {
+    cleanPayload.bedCount = Math.max(0, Math.min(50000, Math.round(patch.bedCount)));
+  }
+  if (typeof patch.icuBeds === "number" && Number.isFinite(patch.icuBeds)) {
+    cleanPayload.icuBeds = Math.max(0, Math.min(10000, Math.round(patch.icuBeds)));
+  }
+  if (Array.isArray(patch.departments)) {
+    cleanPayload.departments = patch.departments.map((d) => d.trim().slice(0, 60)).filter(Boolean).slice(0, 25);
+  }
+  if (Array.isArray(patch.languagesSpoken)) {
+    cleanPayload.languagesSpoken = patch.languagesSpoken.map((l) => l.trim().slice(0, 40)).filter(Boolean).slice(0, 30);
+  }
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: uid,
+        role: "clinician",
+        ...cleanPayload,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, cleanPayload, { merge: true });
+    }
+    syncedProfileKeys.delete(uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 export async function listCareWorkflows(ownerId: string): Promise<CareWorkflowRecord[]> {

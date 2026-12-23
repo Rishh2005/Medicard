@@ -4,11 +4,13 @@ import { getDatabaseHealth } from "@/lib/server/db";
 import {
   cassandraWriteBatch,
   cassandraWriteEvent,
+  deleteMongoDocument,
   getPolyglotSnapshot,
   insertMongoDocument,
   neo4jTraverse,
   neo4jUpsertRelation,
   Neo4jNode,
+  redisDeleteKey,
   redisGet,
   redisInvalidatePrefix,
   redisSet,
@@ -132,6 +134,24 @@ export async function POST(request: NextRequest) {
         const result = redisGet(key);
         return NextResponse.json(
           { result, snapshot: getPolyglotSnapshot() },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      case "mongo_delete": {
+        const docId = typeof input.id === "string" ? input.id.trim() : "";
+        const deleted = deleteMongoDocument(docId);
+        return NextResponse.json(
+          { deleted, snapshot: getPolyglotSnapshot() },
+          { status: deleted ? 200 : 404, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      case "redis_delete": {
+        const key = typeof input.key === "string" ? input.key.trim() : "";
+        const deleted = redisDeleteKey(key);
+        return NextResponse.json(
+          { deleted, snapshot: getPolyglotSnapshot() },
           { status: 200, headers: { "Cache-Control": "no-store" } }
         );
       }
