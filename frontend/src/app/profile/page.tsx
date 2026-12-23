@@ -3,16 +3,28 @@
 import {
   Building2,
   CheckCircle2,
+  Copy,
   Globe2,
+  HeartPulse,
+  KeyRound,
+  LockKeyhole,
   MapPin,
   Phone,
+  Plus,
   Save,
   ShieldCheck,
   Stethoscope,
   UserRound,
 } from "lucide-react";
+import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { type AccountPortalType } from "@/lib/api";
+import {
+  type AccountPortalType,
+  type HospitalInviteSummary,
+  type PatientHealthSurvey,
+  createHospitalInviteApi,
+  listHospitalInvitesApi,
+} from "@/lib/api";
 import {
   type AppLanguage,
   CLINICAL_DEPARTMENTS,
@@ -25,6 +37,7 @@ import {
 } from "@/lib/i18n/languages";
 import { getTranslations } from "@/lib/i18n/translations";
 import { useMediCard } from "@/components/MediCardProvider";
+import { PatientHealthSurveyForm } from "@/components/PatientHealthSurveyForm";
 
 export default function ProfilePage() {
   const {
@@ -32,6 +45,7 @@ export default function ProfilePage() {
     accountUser,
     accountType,
     userProfile,
+    clinicalToken,
     preferredLanguage,
     setPreferredLanguage,
     saveFullProfile,
@@ -39,8 +53,11 @@ export default function ProfilePage() {
 
   const t = getTranslations(preferredLanguage);
 
+  const portalType: AccountPortalType =
+    userProfile?.accountType || accountUser?.accountType || accountType;
+  const isHospitalVerified = Boolean(userProfile?.hospitalVerified);
+
   const [displayName, setDisplayName] = useState("");
-  const [portalType, setPortalType] = useState<AccountPortalType>(accountType);
   const [specialization, setSpecialization] = useState(MEDICAL_SPECIALIZATIONS[0]);
   const [licenseNumber, setLicenseNumber] = useState("");
   const [department, setDepartment] = useState("");
@@ -68,8 +85,17 @@ export default function ProfilePage() {
   const [defaultLang, setDefaultLang] = useState<AppLanguage>(preferredLanguage);
 
   const [saving, setSaving] = useState(false);
+  const [surveySaving, setSurveySaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState("");
   const [errorBanner, setErrorBanner] = useState("");
+
+  // Hospital invite codes state
+  const [invites, setInvites] = useState<HospitalInviteSummary[]>([]);
+  const [inviteLabel, setInviteLabel] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [newlyCreatedCode, setNewlyCreatedCode] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [inviteError, setInviteError] = useState("");
 
   useEffect(() => {
     const fallbackName =
@@ -78,7 +104,6 @@ export default function ProfilePage() {
       accountUser?.username ||
       "";
     setDisplayName(fallbackName);
-    setPortalType(userProfile?.accountType || accountUser?.accountType || accountType);
     setSpecialization(userProfile?.specialization || MEDICAL_SPECIALIZATIONS[0]);
     setLicenseNumber(userProfile?.licenseNumber || "");
     setDepartment(userProfile?.department || "");
@@ -108,7 +133,22 @@ export default function ProfilePage() {
         : ["en", "hi"]
     );
     setDefaultLang((userProfile?.preferredLanguage as AppLanguage) || preferredLanguage);
-  }, [firebaseUser, accountUser, userProfile, accountType, preferredLanguage]);
+  }, [firebaseUser, accountUser, userProfile, preferredLanguage]);
+
+  useEffect(() => {
+    if (portalType !== "hospital" || !clinicalToken) return;
+    let active = true;
+    void listHospitalInvitesApi(clinicalToken)
+      .then((list) => {
+        if (active) setInvites(list);
+      })
+      .catch(() => {
+        // Ignore silent load errors when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [portalType, clinicalToken]);
 
   const emailOrHandle = firebaseUser?.email || accountUser?.username || "";
 
@@ -120,8 +160,20 @@ export default function ProfilePage() {
       .join("") || "MC";
 
   const completionPercent = useMemo(() => {
+    const survey = userProfile?.healthSurvey;
     const checks =
-      portalType === "doctor"
+      portalType === "patient"
+        ? [
+            displayName,
+            phone,
+            city,
+            stateName,
+            survey?.ageGroup || "",
+            survey?.bloodGroup && survey.bloodGroup !== "Unknown" ? survey.bloodGroup : "",
+            survey?.allergies || "",
+            survey?.emergencyContactPhone || "",
+          ]
+        : portalType === "doctor"
         ? [
             displayName,
             specialization,
@@ -159,6 +211,7 @@ export default function ProfilePage() {
     facilityType,
     bedCount,
     departments,
+    userProfile?.healthSurvey,
   ]);
 
   function toggleLanguageSpoken(code: string) {
@@ -179,7 +232,8 @@ export default function ProfilePage() {
     setSavedBanner("");
     setErrorBanner("");
     try {
-      const parsedExp = experienceYears.trim() === "" ? undefined : Math.max(0, Number(experienceYears));
+      const parsedExp =
+        experienceYears.trim() === "" ? undefined : Math.max(0, Number(experienceYears));
       const parsedBeds = bedCount.trim() === "" ? undefined : Math.max(0, Number(bedCount));
       const parsedIcu = icuBeds.trim() === "" ? undefined : Math.max(0, Number(icuBeds));
 
@@ -187,7 +241,10 @@ export default function ProfilePage() {
         displayName: displayName.trim(),
         accountType: portalType,
         specialization: portalType === "doctor" ? specialization : "",
-        licenseNumber: licenseNumber.trim(),
+        licenseNumber:
+          portalType === "hospital" && isHospitalVerified
+            ? userProfile?.licenseNumber || licenseNumber.trim()
+            : licenseNumber.trim(),
         department: department.trim(),
         experienceYears: Number.isFinite(parsedExp) ? parsedExp : undefined,
         consultationFee: consultationFee.trim(),
@@ -223,6 +280,71 @@ export default function ProfilePage() {
     }
   }
 
+  async function handleSavePatientSurvey(survey: PatientHealthSurvey) {
+    setSurveySaving(true);
+    setSavedBanner("");
+    setErrorBanner("");
+    try {
+      await saveFullProfile({
+        displayName: displayName.trim() || undefined,
+        accountType: "patient",
+        onboardingCompleted: true,
+        healthSurvey: survey,
+      });
+      setSavedBanner("Health survey updated. You can import it anytime into Travel Aid.");
+      window.setTimeout(() => setSavedBanner(""), 4500);
+    } catch (reason) {
+      setErrorBanner(
+        reason instanceof Error ? reason.message : "Could not save health survey."
+      );
+    } finally {
+      setSurveySaving(false);
+    }
+  }
+
+  async function handleGenerateInvite() {
+    if (!clinicalToken) {
+      setInviteError("Sign in with a hospital account session to generate invite codes.");
+      return;
+    }
+    setInviteBusy(true);
+    setInviteError("");
+    setNewlyCreatedCode(null);
+    setCopiedCode(false);
+    try {
+      const res = await createHospitalInviteApi(clinicalToken, {
+        label: inviteLabel.trim() || "Partner hospital onboarding",
+        ttlHours: 72,
+      });
+      setNewlyCreatedCode(res.invite.code);
+      setInvites(res.invites);
+      setInviteLabel("");
+    } catch (reason) {
+      setInviteError(reason instanceof Error ? reason.message : "Could not create invite code.");
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
+  async function copyInviteCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  }
+
+  const portalBadgeLabel =
+    portalType === "patient"
+      ? "Patient Portal"
+      : portalType === "hospital"
+      ? isHospitalVerified
+        ? "Verified Hospital"
+        : t.status.hospitalPortal
+      : t.status.doctorPortal;
+
   return (
     <div className="page-stack">
       <section className="page-header">
@@ -247,15 +369,21 @@ export default function ProfilePage() {
         </div>
         <div className="profile-hero-info">
           <div className="profile-hero-name-row">
-            <h2>{displayName || (portalType === "hospital" ? facilityName : "MediCard User")}</h2>
+            <h2>
+              {displayName || (portalType === "hospital" ? facilityName : "MediCard User")}
+            </h2>
             <span className="profile-role-text">
-              {portalType === "doctor" ? (
+              {portalType === "patient" ? (
                 <>
-                  <Stethoscope size={13} aria-hidden="true" /> {t.status.doctorPortal}
+                  <HeartPulse size={13} aria-hidden="true" /> {portalBadgeLabel}
+                </>
+              ) : portalType === "doctor" ? (
+                <>
+                  <Stethoscope size={13} aria-hidden="true" /> {portalBadgeLabel}
                 </>
               ) : (
                 <>
-                  <Building2 size={13} aria-hidden="true" /> {t.status.hospitalPortal}
+                  <Building2 size={13} aria-hidden="true" /> {portalBadgeLabel}
                 </>
               )}
             </span>
@@ -267,10 +395,17 @@ export default function ProfilePage() {
           </p>
         </div>
         <div className="profile-hero-meta">
-          <span className="muted-meta">
-            <ShieldCheck size={14} aria-hidden="true" />
-            {licenseNumber || "Registration not added"}
-          </span>
+          {portalType === "patient" ? (
+            <span className="muted-meta">
+              <HeartPulse size={14} aria-hidden="true" />
+              Blood group: {userProfile?.healthSurvey?.bloodGroup || "Not added"}
+            </span>
+          ) : (
+            <span className="muted-meta">
+              <ShieldCheck size={14} aria-hidden="true" />
+              {licenseNumber || "Registration not added"}
+            </span>
+          )}
           {(emergencyPhone || phone) && (
             <span className="muted-meta tabular-nums">
               <Phone size={14} aria-hidden="true" />
@@ -280,91 +415,211 @@ export default function ProfilePage() {
         </div>
       </section>
 
-      <form className="profile-form-stack" onSubmit={handleSubmit}>
-        {savedBanner && (
-          <div className="success-banner" role="status">
-            <CheckCircle2 size={16} aria-hidden="true" />
-            <span>{savedBanner}</span>
-          </div>
-        )}
-        {errorBanner && (
-          <div className="error-banner" role="alert">
-            <span>{errorBanner}</span>
-          </div>
-        )}
+      {savedBanner && (
+        <div className="success-banner" role="status">
+          <CheckCircle2 size={16} aria-hidden="true" />
+          <span>{savedBanner}</span>
+        </div>
+      )}
+      {errorBanner && (
+        <div className="error-banner" role="alert">
+          <span>{errorBanner}</span>
+        </div>
+      )}
 
-        {/* 1. Identity & Account Type */}
+      {/* Patient Health Survey Section (outside main form to avoid nested forms) */}
+      {portalType === "patient" && (
+        <section className="panel profile-section">
+          <div className="section-heading workspace-hub-header">
+            <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+              <HeartPulse size={16} aria-hidden="true" />
+              <div>
+                <h2>My Basic Health Survey</h2>
+                <p className="muted">
+                  Keep your allergies, medications, conditions, and emergency contact up to date.
+                </p>
+              </div>
+            </div>
+            <Link href="/travel-kit" className="secondary-button">
+              Open Travel Aid
+            </Link>
+          </div>
+
+          <PatientHealthSurveyForm
+            key={userProfile?.healthSurvey?.completedAt || "patient-survey"}
+            initialValue={userProfile?.healthSurvey}
+            submitLabel="Update Health Survey"
+            submittingLabel="Saving survey…"
+            busy={surveySaving}
+            requireConsent={false}
+            onSubmit={handleSavePatientSurvey}
+          />
+        </section>
+      )}
+
+      {/* Hospital Verification Invite Code Manager */}
+      {portalType === "hospital" && (
+        <section className="panel profile-section">
+          <div className="section-heading">
+            <KeyRound size={16} aria-hidden="true" />
+            <div>
+              <h2>Hospital Verification &amp; Invite Codes</h2>
+              <p className="muted">
+                Generate single-use invite codes (72-hour validity) to onboard partner hospital branches or departments securely.
+              </p>
+            </div>
+          </div>
+
+          <div className="hospital-status-line">
+            <span className="muted-meta">
+              <ShieldCheck size={15} aria-hidden="true" />
+              {isHospitalVerified
+                ? `Verified via ${userProfile?.verificationMethod || "code"}${
+                    licenseNumber ? ` · Reg. ID: ${licenseNumber}` : ""
+                  }`
+                : "Pending registration code verification"}
+            </span>
+          </div>
+
+          <div className="hospital-invite-create-row">
+            <input
+              placeholder="Branch or team label (e.g., West Wing Clinic)"
+              value={inviteLabel}
+              onChange={(e) => setInviteLabel(e.target.value)}
+            />
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => void handleGenerateInvite()}
+              disabled={inviteBusy || !clinicalToken}
+            >
+              <Plus size={14} aria-hidden="true" />
+              {inviteBusy ? "Generating…" : "Generate Invite Code"}
+            </button>
+          </div>
+
+          {inviteError && <p className="error-message">{inviteError}</p>}
+
+          {newlyCreatedCode && (
+            <div className="hospital-preview-code" role="status">
+              <div>
+                <span>Share this single-use code (shown once): </span>
+                <strong className="tabular-nums">{newlyCreatedCode}</strong>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void copyInviteCode(newlyCreatedCode)}
+              >
+                <Copy size={13} /> {copiedCode ? "Copied" : "Copy"}
+              </button>
+            </div>
+          )}
+
+          {invites.length > 0 && (
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Label</th>
+                    <th>Status</th>
+                    <th>Used By</th>
+                    <th>Expires</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invites.map((inv) => (
+                    <tr key={inv.id}>
+                      <td>{inv.label}</td>
+                      <td>{inv.used ? "Used" : "Active"}</td>
+                      <td>{inv.usedBy || "—"}</td>
+                      <td className="tabular-nums">
+                        {new Date(inv.expiresAt).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      <form className="profile-form-stack" onSubmit={handleSubmit}>
+        {/* 1. Identity & Locked Portal Type */}
         <section className="panel profile-section">
           <div className="section-heading">
             <UserRound size={16} aria-hidden="true" />
             <div>
               <h2>{t.profile.accountDetails}</h2>
-              <p className="muted">Choose whether this workspace operates as a Doctor or Hospital account.</p>
+              <p className="muted">
+                Your portal role is locked to this account for security and access control.
+              </p>
             </div>
           </div>
 
-          <div className="portal-type-grid profile-type-switcher" role="radiogroup" aria-label={t.profile.accountType}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={portalType === "doctor"}
-              className={`portal-type-card ${portalType === "doctor" ? "active" : ""}`}
-              onClick={() => setPortalType("doctor")}
-            >
-              <span className="portal-type-icon" aria-hidden="true">
-                <Stethoscope size={17} />
-              </span>
-              <span className="portal-type-text">
-                <strong>{t.auth.doctorTab}</strong>
-                <span>{t.auth.doctorDesc}</span>
-              </span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={portalType === "hospital"}
-              className={`portal-type-card ${portalType === "hospital" ? "active" : ""}`}
-              onClick={() => setPortalType("hospital")}
-            >
-              <span className="portal-type-icon" aria-hidden="true">
-                <Building2 size={17} />
-              </span>
-              <span className="portal-type-text">
-                <strong>{t.auth.hospitalTab}</strong>
-                <span>{t.auth.hospitalDesc}</span>
-              </span>
-            </button>
+          <div className="profile-locked-role">
+            <LockKeyhole size={14} aria-hidden="true" />
+            <span>
+              Account type:{" "}
+              <strong style={{ textTransform: "capitalize" }}>{portalType}</strong>
+            </span>
           </div>
 
           <div className="profile-grid-2">
             <label>
-              {portalType === "doctor" ? t.profile.fullName : t.profile.facilityName}
+              {portalType === "hospital" ? t.profile.facilityName : t.profile.fullName}
               <input
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={portalType === "doctor" ? "Dr. Ananya Sharma" : "Apollo Care Hospital"}
+                placeholder={
+                  portalType === "patient"
+                    ? "Priya Patel"
+                    : portalType === "doctor"
+                    ? "Dr. Ananya Sharma"
+                    : "Apollo Care Hospital"
+                }
                 required
               />
             </label>
-            <label>
-              {portalType === "doctor" ? t.profile.licenseNumber : t.profile.regNumber}
-              <input
-                value={licenseNumber}
-                onChange={(e) => setLicenseNumber(e.target.value)}
-                placeholder={portalType === "doctor" ? "NMC / State Council No." : "NABH / HFR Registry ID"}
-              />
-            </label>
+            {portalType !== "patient" ? (
+              <label>
+                {portalType === "doctor" ? t.profile.licenseNumber : t.profile.regNumber}
+                <input
+                  value={licenseNumber}
+                  onChange={(e) => setLicenseNumber(e.target.value)}
+                  disabled={portalType === "hospital" && isHospitalVerified}
+                  placeholder={
+                    portalType === "doctor"
+                      ? "NMC / State Council No."
+                      : "NABH / HFR Registry ID"
+                  }
+                />
+              </label>
+            ) : (
+              <label>
+                {t.profile.phone}
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                />
+              </label>
+            )}
           </div>
         </section>
 
         {/* 2. Role-specific Credentials / Facility Details */}
-        {portalType === "doctor" ? (
+        {portalType === "doctor" && (
           <section className="panel profile-section">
             <div className="section-heading">
               <Stethoscope size={16} aria-hidden="true" />
               <div>
                 <h2>{t.profile.professionalDetails}</h2>
-                <p className="muted">Clinical specialty, hospital affiliation, experience, and OPD timings.</p>
+                <p className="muted">
+                  Clinical specialty, hospital affiliation, experience, and OPD timings.
+                </p>
               </div>
             </div>
 
@@ -428,13 +683,17 @@ export default function ProfilePage() {
               </label>
             </div>
           </section>
-        ) : (
+        )}
+
+        {portalType === "hospital" && (
           <section className="panel profile-section">
             <div className="section-heading">
               <Building2 size={16} aria-hidden="true" />
               <div>
                 <h2>{t.profile.facilityDetails}</h2>
-                <p className="muted">Capacity, trauma &amp; specialty departments, and accepted cashless insurers.</p>
+                <p className="muted">
+                  Capacity, trauma &amp; specialty departments, and accepted cashless insurers.
+                </p>
               </div>
             </div>
 
@@ -520,20 +779,24 @@ export default function ProfilePage() {
             <MapPin size={16} aria-hidden="true" />
             <div>
               <h2>{t.profile.contactLocation}</h2>
-              <p className="muted">Direct contact lines, Indian state/UT address, and official HTTPS website.</p>
+              <p className="muted">
+                Direct contact lines and location details across India or abroad.
+              </p>
             </div>
           </div>
 
           <div className="profile-grid-2">
-            <label>
-              {t.profile.phone}
-              <input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-              />
-            </label>
+            {portalType !== "patient" && (
+              <label>
+                {t.profile.phone}
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                />
+              </label>
+            )}
             <label>
               {t.profile.emergencyPhone}
               <input
@@ -589,23 +852,27 @@ export default function ProfilePage() {
                 placeholder="India"
               />
             </label>
+            {portalType !== "patient" && (
+              <label className="span-2">
+                {t.profile.website}
+                <input
+                  type="url"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  placeholder="https://hospital.example.in"
+                />
+              </label>
+            )}
             <label className="span-2">
-              {t.profile.website}
-              <input
-                type="url"
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                placeholder="https://hospital.example.in"
-              />
-            </label>
-            <label className="span-2">
-              {t.profile.bio}
+              {portalType === "patient" ? "Additional care notes" : t.profile.bio}
               <textarea
                 rows={3}
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder={
-                  portalType === "doctor"
+                  portalType === "patient"
+                    ? "Preferred hospital, mobility needs, or notes for visiting doctors."
+                    : portalType === "doctor"
                     ? "Qualifications, fellowships, areas of interest, and patient care focus."
                     : "Brief overview of specialties, accreditations, and emergency services."
                 }
@@ -620,7 +887,9 @@ export default function ProfilePage() {
             <Globe2 size={16} aria-hidden="true" />
             <div>
               <h2>{t.profile.preferences}</h2>
-              <p className="muted">Choose your default workspace language and the languages spoken at your desk or practice.</p>
+              <p className="muted">
+                Choose your default workspace language and the languages you speak.
+              </p>
             </div>
           </div>
 
@@ -650,7 +919,9 @@ export default function ProfilePage() {
           </label>
 
           <div className="profile-checkbox-block">
-            <span className="field-label">{t.profile.languagesSpoken} ({languagesSpoken.length})</span>
+            <span className="field-label">
+              {t.profile.languagesSpoken} ({languagesSpoken.length})
+            </span>
             <div className="profile-toggle-grid">
               {[ENGLISH_LANGUAGE, ...INDIAN_LANGUAGES].map((lang) => {
                 const selected = languagesSpoken.includes(lang.code);

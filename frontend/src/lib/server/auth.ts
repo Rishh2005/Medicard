@@ -60,7 +60,7 @@ export function authenticateUser(
   scopes: string[];
   displayName?: string;
   role?: string;
-  accountType?: "doctor" | "hospital";
+  accountType?: "doctor" | "hospital" | "patient";
   profile?: Record<string, unknown>;
 } | null {
   const sqlUser = findSqlUser(username);
@@ -81,12 +81,18 @@ export function authenticateUser(
   if (!Array.isArray(account.scopes) || !account.scopes.every((s) => typeof s === "string")) {
     return null;
   }
+  const acctType =
+    account.accountType === "hospital"
+      ? "hospital"
+      : account.accountType === "patient"
+      ? "patient"
+      : "doctor";
   return {
     scopes: account.scopes,
     displayName: account.displayName || username,
-    role: account.role || "clinician",
-    accountType: account.accountType === "hospital" ? "hospital" : "doctor",
-    profile: { accountType: account.accountType === "hospital" ? "hospital" : "doctor" },
+    role: account.role || (acctType === "patient" ? "patient" : "clinician"),
+    accountType: acctType,
+    profile: { accountType: acctType },
   };
 }
 

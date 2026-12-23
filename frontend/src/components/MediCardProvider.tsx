@@ -18,6 +18,7 @@ import {
 import {
   type AccountPortalType,
   AuthAccountSummary,
+  type PatientHealthSurvey,
   fetchServerProfile,
   healthCheck,
   RoutingResult,
@@ -46,6 +47,7 @@ import { AuthPortal } from "./AuthPortal";
 import { SelectedFacility } from "./CareNetworkMapPanel";
 import { ConfirmActionModal, ConfirmActionRequest } from "./ConfirmActionModal";
 import { OfflineBanner } from "./OfflineBanner";
+import { PatientHealthSurveyForm } from "./PatientHealthSurveyForm";
 import { PWAInstallButton } from "./PWAInstallButton";
 import { QuotaBanner } from "./QuotaBanner";
 import { ServiceWorkerRegister } from "./ServiceWorkerRegister";
@@ -245,6 +247,8 @@ export function MediCardProvider({
   const [aiInteractionId, setAiInteractionId] = useState<string | null>(null);
   const [confirmRequest, setConfirmRequest] = useState<ConfirmActionRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [surveyDismissed, setSurveyDismissed] = useState(false);
+  const [surveySaving, setSurveySaving] = useState(false);
   const [preferredLanguage, setPreferredLanguageState] = useState<TravelerLang>("en");
   const [destinationCountry, setDestinationCountryState] = useState<string>("IN");
 
@@ -409,7 +413,7 @@ export function MediCardProvider({
         if (res) {
           applyLoadedProfile({
             ...res.profile,
-            accountType: res.accountType || res.profile?.accountType || "doctor",
+            accountType: res.accountType || res.profile?.accountType || "patient",
           });
         }
       } catch {
@@ -425,7 +429,7 @@ export function MediCardProvider({
         ...patch,
       };
       const accountTypeResolved: AccountPortalType =
-        patch.accountType || userProfile?.accountType || accountUser?.accountType || "doctor";
+        patch.accountType || userProfile?.accountType || accountUser?.accountType || "patient";
       nextProfile.accountType = accountTypeResolved;
 
       let savedAnywhere = false;
@@ -512,21 +516,27 @@ export function MediCardProvider({
     return unsubscribe;
   }, [loadFirestoreData, applyLoadedProfile]);
 
-  const exchangeFirebaseToken = useCallback(async (idToken: string) => {
-    const exchangeRes = await fetch("/api/v1/auth/firebase", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken }),
-      cache: "no-store",
-    });
-    if (exchangeRes.ok) {
-      const tokenData = (await exchangeRes.json()) as { access_token?: string };
-      if (tokenData.access_token) setClinicalToken(tokenData.access_token);
-    }
-  }, []);
+  const exchangeFirebaseToken = useCallback(
+    async (idToken: string, selectedType?: AccountPortalType) => {
+      const exchangeRes = await fetch("/api/v1/auth/firebase", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idToken,
+          ...(selectedType && selectedType !== "hospital" ? { accountType: selectedType } : {}),
+        }),
+        cache: "no-store",
+      });
+      if (exchangeRes.ok) {
+        const tokenData = (await exchangeRes.json()) as { access_token?: string };
+        if (tokenData.access_token) setClinicalToken(tokenData.access_token);
+      }
+    },
+    []
+  );
 
   const handleGoogleLogin = useCallback(
-    async (selectedType: AccountPortalType = "doctor") => {
+    async (selectedType: AccountPortalType = "patient") => {
       setIsSigningIn(true);
       setAuthNotice(null);
       setGlobalError("");
@@ -537,9 +547,14 @@ export function MediCardProvider({
         setAccountUser({
           username: res.user.email || res.user.uid,
           displayName: res.user.displayName || res.user.email || "User",
-          role: selectedType === "hospital" ? "hospital" : "doctor",
+          role:
+            selectedType === "patient"
+              ? "patient"
+              : selectedType === "hospital"
+              ? "hospital"
+              : "doctor",
           accountType: selectedType,
-          scopes: [],
+          scopes: selectedType === "patient" ? ["records:read"] : [],
         });
         setUserProfile((prev) => ({
           ...prev,
@@ -548,13 +563,14 @@ export function MediCardProvider({
         setWorkspaceToken(res.accessToken);
         setNeedsAuth(false);
 
-        await exchangeFirebaseToken(res.idToken);
+        await exchangeFirebaseToken(res.idToken, selectedType);
 
         if (res.user.emailVerified) {
           await ensureUserProfile(res.user, selectedType);
           await loadFirestoreData(res.user.uid);
           const fbProfile = await getUserProfile(res.user.uid);
           applyLoadedProfile(fbProfile ?? { accountType: selectedType });
+          setSurveyDismissed(false);
         }
       } catch (err) {
         console.error("Google sign-in failed:", err);
@@ -572,7 +588,7 @@ export function MediCardProvider({
 
   function handleAccountSuccess(token: string, user: AuthAccountSummary) {
     setAccountUser(user);
-    setUserProfile(user.profile ?? { accountType: user.accountType || "doctor" });
+    setUserProfile(user.profile ?? { accountType: user.accountType || "patient" });
     setClinicalToken(token);
     setNeedsAuth(false);
     setIsCheckingAuth(false);
@@ -586,7 +602,7 @@ export function MediCardProvider({
         if (!res) return;
         applyLoadedProfile({
           ...res.profile,
-          accountType: res.accountType || user.accountType || "doctor",
+          accountType: res.accountType || user.accountType || "patient",
         });
       })
       .catch(() => {
@@ -786,12 +802,50 @@ export function MediCardProvider({
     setActiveRoute(null);
     setAiTurns([]);
     setAiInteractionId(null);
+    setSurveyDismissed(false);
     setGlobalError("");
   }, []);
 
   const isPublicOfflineRoute = pathname === "/offline" || pathname === "/travel-kit";
   const accountType: AccountPortalType =
-    userProfile?.accountType || accountUser?.accountType || "doctor";
+    userProfile?.accountType || accountUser?.accountType || "patient";
+
+  const needsPatientSurvey =
+    !needsAuth &&
+    !surveyDismissed &&
+    accountType === "patient" &&
+    userProfile !== null &&
+    userProfile.onboardingCompleted === false &&
+    pathname !== "/offline" &&
+    pathname !== "/travel-kit";
+
+  async function handleSaveOnboardingSurvey(survey: PatientHealthSurvey) {
+    setSurveySaving(true);
+    try {
+      await saveFullProfile({
+        accountType: "patient",
+        onboardingCompleted: true,
+        healthSurvey: survey,
+      });
+      setSurveyDismissed(true);
+    } catch (reason) {
+      setGlobalError(reason instanceof Error ? reason.message : "Could not save health survey.");
+    } finally {
+      setSurveySaving(false);
+    }
+  }
+
+  async function handleSkipOnboardingSurvey() {
+    setSurveyDismissed(true);
+    try {
+      await saveFullProfile({
+        accountType: "patient",
+        onboardingCompleted: true,
+      });
+    } catch {
+      // Allow user to proceed even if offline
+    }
+  }
 
   const contextValue: MediCardContextValue = {
     mapsApiKey,
@@ -920,6 +974,29 @@ export function MediCardProvider({
           }}
           onConfirm={() => void handleConfirmModalExecute()}
         />
+        {needsPatientSurvey && (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Patient health survey">
+            <div className="modal-card survey-modal-card">
+              <div className="modal-header">
+                <div>
+                  <p className="eyebrow">Patient onboarding</p>
+                  <h2>Complete your basic health survey</h2>
+                  <p className="muted">
+                    A quick 1-minute summary to personalize your MediCard profile and emergency travel card.
+                  </p>
+                </div>
+              </div>
+              <PatientHealthSurveyForm
+                initialValue={userProfile?.healthSurvey}
+                submitLabel="Save & Continue"
+                submittingLabel="Saving…"
+                busy={surveySaving}
+                onSkip={() => void handleSkipOnboardingSurvey()}
+                onSubmit={handleSaveOnboardingSurvey}
+              />
+            </div>
+          </div>
+        )}
       </WorkspaceErrorBoundary>
     </MediCardContext.Provider>
   );

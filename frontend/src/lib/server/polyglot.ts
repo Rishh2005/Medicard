@@ -5,7 +5,25 @@ import { getDataDir } from "./config";
 import { ensureDbInitialized, getDatabaseStatusSync } from "./db";
 import { resetLegacyStore } from "./store";
 
-export type AccountType = "doctor" | "hospital";
+export type AccountType = "doctor" | "hospital" | "patient";
+
+export interface PatientHealthSurvey {
+  ageGroup?: string;
+  gender?: string;
+  bloodGroup?: string;
+  heightCm?: number;
+  weightKg?: number;
+  allergies?: string;
+  conditions?: string[];
+  currentMedications?: string;
+  smokingStatus?: "never" | "former" | "occasional" | "regular" | "prefer_not";
+  exerciseFrequency?: "rarely" | "light" | "moderate" | "active";
+  primaryGoal?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  consentGiven?: boolean;
+  completedAt?: string;
+}
 
 export interface SqlUserProfile {
   accountType: AccountType;
@@ -32,13 +50,17 @@ export interface SqlUserProfile {
   website?: string;
   bio?: string;
   preferredLanguage?: string;
+  hospitalVerified?: boolean;
+  verificationMethod?: string;
+  onboardingCompleted?: boolean;
+  healthSurvey?: PatientHealthSurvey;
 }
 
 export interface SqlUserRow {
   id: string;
   username: string;
   displayName: string;
-  role: "admin" | "clinician" | "coordinator";
+  role: "admin" | "clinician" | "coordinator" | "patient";
   accountType: AccountType;
   profile: SqlUserProfile;
   passwordHash: string;
@@ -51,7 +73,7 @@ export interface PublicSqlUser {
   id: string;
   username: string;
   displayName: string;
-  role: "admin" | "clinician" | "coordinator";
+  role: "admin" | "clinician" | "coordinator" | "patient";
   accountType: AccountType;
   profile: SqlUserProfile;
   scopes: string[];
@@ -264,7 +286,12 @@ function loadPolyglotFromDisk(): PolyglotEngineState {
       for (const u of parsed.postgres.users) {
         if (!u?.username) continue;
         const normalized = String(u.username).trim().toLowerCase();
-        const acctType: AccountType = u.accountType === "hospital" ? "hospital" : "doctor";
+        const acctType: AccountType =
+          u.accountType === "hospital"
+            ? "hospital"
+            : u.accountType === "patient"
+            ? "patient"
+            : "doctor";
         state.postgres.users.set(normalized, {
           ...u,
           username: normalized,
@@ -505,15 +532,21 @@ export function registerSqlUser(
     throw new Error("Account username already exists.");
   }
   const now = new Date().toISOString();
+  const normalizedType: AccountType =
+    user.accountType === "hospital"
+      ? "hospital"
+      : user.accountType === "patient"
+      ? "patient"
+      : "doctor";
   const row: SqlUserRow = {
     id: `usr_${crypto.randomUUID().slice(0, 12)}`,
     username: normalized,
     displayName: user.displayName.trim().slice(0, 120) || normalized,
     role: user.role,
-    accountType: user.accountType === "hospital" ? "hospital" : "doctor",
+    accountType: normalizedType,
     profile: {
       ...user.profile,
-      accountType: user.accountType === "hospital" ? "hospital" : "doctor",
+      accountType: normalizedType,
     },
     passwordHash: user.passwordHash,
     scopes: user.scopes,
@@ -539,7 +572,9 @@ export function updateSqlUserProfile(
   if (!existing) return null;
 
   const nextType: AccountType =
-    updates.accountType === "hospital" || updates.accountType === "doctor"
+    updates.accountType === "hospital" ||
+    updates.accountType === "doctor" ||
+    updates.accountType === "patient"
       ? updates.accountType
       : existing.accountType;
 

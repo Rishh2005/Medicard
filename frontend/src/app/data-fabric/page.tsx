@@ -5,11 +5,13 @@ import {
   FileJson,
   GitFork,
   Layers,
+  LockKeyhole,
   RefreshCw,
   Search,
   Trash2,
   Zap,
 } from "lucide-react";
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
 import { apiRequest } from "@/lib/api";
@@ -88,7 +90,7 @@ interface PublicUserRow {
   username: string;
   displayName: string;
   role: string;
-  accountType?: "doctor" | "hospital";
+  accountType?: "doctor" | "hospital" | "patient";
   profile?: {
     city?: string;
     state?: string;
@@ -134,7 +136,9 @@ interface SearchHit {
 }
 
 export default function DataFabricPage() {
-  const { clinicalToken, requestConfirm, setGlobalError, accountUser, firebaseUser } = useMediCard();
+  const { clinicalToken, requestConfirm, setGlobalError, accountUser, accountType, firebaseUser } =
+    useMediCard();
+  const isPatient = accountType === "patient";
 
   const [snapshot, setSnapshot] = useState<PolyglotSnapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -191,7 +195,7 @@ export default function DataFabricPage() {
     accountUser?.username || firebaseUser?.email || "clinician";
 
   const loadSnapshot = useCallback(async () => {
-    if (!clinicalToken) return;
+    if (!clinicalToken || isPatient) return;
     setLoading(true);
     try {
       const data = await apiRequest<PolyglotSnapshot>("/data-fabric?refresh=1", clinicalToken, undefined, "GET");
@@ -201,7 +205,7 @@ export default function DataFabricPage() {
     } finally {
       setLoading(false);
     }
-  }, [clinicalToken, setGlobalError]);
+  }, [clinicalToken, isPatient, setGlobalError]);
 
   useEffect(() => {
     void loadSnapshot();
@@ -391,6 +395,33 @@ export default function DataFabricPage() {
   const users = snapshot?.postgresUsers ?? [];
   const nodes = snapshot?.neo4jNodes ?? [];
   const edges = snapshot?.neo4jEdges ?? [];
+
+  if (isPatient) {
+    return (
+      <div className="page-stack">
+        <section className="panel access-restricted-panel">
+          <div className="icon-tile">
+            <LockKeyhole size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <p className="eyebrow">Access restricted</p>
+            <h1>Hospital &amp; Doctor Console</h1>
+            <p className="muted">
+              Data &amp; Search administration is only available to verified Hospital and Doctor accounts. Your personal health survey and emergency card are ready in your Profile and Travel Aid.
+            </p>
+            <div className="ws-item-actions" style={{ marginTop: 14 }}>
+              <Link href="/profile" className="primary-button">
+                Open my Profile
+              </Link>
+              <Link href="/travel-kit" className="secondary-button">
+                Open Travel Aid
+              </Link>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -981,7 +1012,14 @@ export default function DataFabricPage() {
                   <tr key={user.id}>
                     <td><b>{user.displayName}</b></td>
                     <td>{user.username}</td>
-                    <td style={{ textTransform: "capitalize" }}>{user.accountType || (user.role === "coordinator" ? "hospital" : "doctor")}</td>
+                    <td style={{ textTransform: "capitalize" }}>
+                      {user.accountType ||
+                        (user.role === "patient"
+                          ? "patient"
+                          : user.role === "coordinator"
+                          ? "hospital"
+                          : "doctor")}
+                    </td>
                     <td>{user.profile?.specialization || user.profile?.facilityType || "—"}</td>
                     <td>
                       {[user.profile?.city, user.profile?.state].filter(Boolean).join(", ") || "—"}

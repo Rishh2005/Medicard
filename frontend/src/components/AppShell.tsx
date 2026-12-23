@@ -51,15 +51,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const t = getTranslations(preferredLanguage);
 
   const navItems = [
-    { href: "/", label: t.nav.overview, icon: Activity, requiresWorkspace: false },
-    { href: "/profile", label: t.nav.profile, icon: UserRound, requiresWorkspace: false },
-    { href: "/travel-kit", label: t.nav.travelAid, icon: ShieldAlert, requiresWorkspace: false },
-    { href: "/scheduling", label: t.nav.scheduling, icon: CalendarClock, requiresWorkspace: false },
-    { href: "/care-network", label: t.nav.careNetwork, icon: MapPin, requiresWorkspace: false },
-    { href: "/clinical", label: t.nav.clinical, icon: ClipboardList, requiresWorkspace: false },
-    { href: "/data-fabric", label: t.nav.dataSearch, icon: Database, requiresWorkspace: false },
-    { href: "/workspace", label: t.nav.workspace, icon: Layers, requiresWorkspace: true },
-    { href: "/assistant", label: t.nav.aiAssistant, icon: Bot, requiresWorkspace: false },
+    { href: "/", label: t.nav.overview, icon: Activity, requiresWorkspace: false, staffOnly: false },
+    { href: "/profile", label: t.nav.profile, icon: UserRound, requiresWorkspace: false, staffOnly: false },
+    { href: "/travel-kit", label: t.nav.travelAid, icon: ShieldAlert, requiresWorkspace: false, staffOnly: false },
+    { href: "/scheduling", label: t.nav.scheduling, icon: CalendarClock, requiresWorkspace: false, staffOnly: false },
+    { href: "/care-network", label: t.nav.careNetwork, icon: MapPin, requiresWorkspace: false, staffOnly: false },
+    { href: "/clinical", label: t.nav.clinical, icon: ClipboardList, requiresWorkspace: false, staffOnly: true },
+    { href: "/data-fabric", label: t.nav.dataSearch, icon: Database, requiresWorkspace: false, staffOnly: true },
+    { href: "/workspace", label: t.nav.workspace, icon: Layers, requiresWorkspace: true, staffOnly: false },
+    { href: "/assistant", label: t.nav.aiAssistant, icon: Bot, requiresWorkspace: false, staffOnly: false },
   ] as const;
 
   const activeNav =
@@ -74,7 +74,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     "MediCard User";
 
   const portalLabel =
-    accountType === "hospital" ? t.status.hospitalPortal : t.status.doctorPortal;
+    accountType === "patient"
+      ? "Patient Portal"
+      : accountType === "hospital"
+      ? t.status.hospitalPortal
+      : t.status.doctorPortal;
 
   const userSubtext = `${portalLabel} · ${firebaseUser?.email || accountUser?.username || "Active session"}`;
 
@@ -101,6 +105,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <nav className="nav-links" aria-label="Main navigation">
           {navItems.map((item) => {
             if (item.requiresWorkspace && !workspaceToken) return null;
+            if (item.staffOnly && accountType === "patient") return null;
             const Icon = item.icon;
             const isActive =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);

@@ -4,6 +4,7 @@ import {
   AccountType,
   cassandraWriteEvent,
   findSqlUser,
+  PatientHealthSurvey,
   redisSet,
   SqlUserProfile,
   toPublicSqlUser,
@@ -44,6 +45,37 @@ function cleanNum(val: unknown, min: number, max: number): number | undefined {
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
+function sanitizeHealthSurvey(raw: unknown): PatientHealthSurvey | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const s = raw as Record<string, unknown>;
+  const smokingAllowed = new Set(["never", "former", "occasional", "regular", "prefer_not"]);
+  const exerciseAllowed = new Set(["rarely", "light", "moderate", "active"]);
+
+  return {
+    ageGroup: cleanStr(s.ageGroup, 32),
+    gender: cleanStr(s.gender, 40),
+    bloodGroup: cleanStr(s.bloodGroup, 16),
+    heightCm: cleanNum(s.heightCm, 30, 260),
+    weightKg: cleanNum(s.weightKg, 2, 400),
+    allergies: cleanStr(s.allergies, 300),
+    conditions: cleanStrArray(s.conditions, 15, 60),
+    currentMedications: cleanStr(s.currentMedications, 300),
+    smokingStatus:
+      typeof s.smokingStatus === "string" && smokingAllowed.has(s.smokingStatus)
+        ? (s.smokingStatus as PatientHealthSurvey["smokingStatus"])
+        : undefined,
+    exerciseFrequency:
+      typeof s.exerciseFrequency === "string" && exerciseAllowed.has(s.exerciseFrequency)
+        ? (s.exerciseFrequency as PatientHealthSurvey["exerciseFrequency"])
+        : undefined,
+    primaryGoal: cleanStr(s.primaryGoal, 100),
+    emergencyContactName: cleanStr(s.emergencyContactName, 120),
+    emergencyContactPhone: cleanStr(s.emergencyContactPhone, 40),
+    consentGiven: Boolean(s.consentGiven),
+    completedAt: cleanStr(s.completedAt, 40) || new Date().toISOString(),
+  };
+}
+
 export async function GET(request: NextRequest) {
   const { auth, error } = verifyBearerScope(request, "records:read");
   if (error) return error;
@@ -52,7 +84,7 @@ export async function GET(request: NextRequest) {
   if (!user) {
     return NextResponse.json(
       {
-        profile: null,
+        user: null,
         username: auth.user,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
@@ -70,6 +102,14 @@ export async function GET(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   const { auth, error } = verifyBearerScope(request, "records:read");
   if (error) return error;
+
+  const existingUser = findSqlUser(auth.user);
+  if (!existingUser) {
+    return NextResponse.json(
+      { error: "Profile not found in local directory. Save via cloud account profile instead." },
+      { status: 404, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 
   let body: unknown;
   try {
@@ -92,21 +132,26 @@ export async function PUT(request: NextRequest) {
       : input;
 
   const displayName = cleanStr(input.displayName, 120);
-  const accountType: AccountType | undefined =
-    input.accountType === "hospital"
-      ? "hospital"
-      : input.accountType === "doctor"
-      ? "doctor"
-      : undefined;
+
+  // SECURITY: Prevent account-type privilege escalation via profile update.
+  // Patients cannot convert themselves to doctor/hospital; unverified accounts cannot self-verify as hospital.
+  const accountType: AccountType = existingUser.accountType;
 
   const rawWebsite = cleanStr(rawProfile.website, 240);
   const website = rawWebsite ? safeExternalUrl(rawWebsite) : undefined;
+  const healthSurvey =
+    rawProfile.healthSurvey !== undefined
+      ? sanitizeHealthSurvey(rawProfile.healthSurvey)
+      : existingUser.profile.healthSurvey;
 
   const profilePatch: Partial<SqlUserProfile> = {
     phone: cleanStr(rawProfile.phone, 40),
     emergencyPhone: cleanStr(rawProfile.emergencyPhone, 40),
     specialization: cleanStr(rawProfile.specialization, 120),
-    licenseNumber: cleanStr(rawProfile.licenseNumber, 80),
+    licenseNumber:
+      existingUser.accountType === "hospital"
+        ? existingUser.profile.licenseNumber // Verified hospital registration ID is locked
+        : cleanStr(rawProfile.licenseNumber, 80),
     department: cleanStr(rawProfile.department, 120),
     facilityName: cleanStr(rawProfile.facilityName, 160),
     facilityType: cleanStr(rawProfile.facilityType, 100),
@@ -126,6 +171,13 @@ export async function PUT(request: NextRequest) {
     website,
     bio: cleanStr(rawProfile.bio, 600),
     preferredLanguage: cleanStr(rawProfile.preferredLanguage, 12),
+    hospitalVerified: existingUser.profile.hospitalVerified,
+    verificationMethod: existingUser.profile.verificationMethod,
+    onboardingCompleted:
+      rawProfile.onboardingCompleted !== undefined
+        ? Boolean(rawProfile.onboardingCompleted)
+        : existingUser.profile.onboardingCompleted,
+    healthSurvey,
   };
 
   const updated = updateSqlUserProfile(auth.user, {
@@ -136,7 +188,7 @@ export async function PUT(request: NextRequest) {
 
   if (!updated) {
     return NextResponse.json(
-      { error: "Profile not found in local directory. Save via cloud account profile instead." },
+      { error: "Profile not found." },
       { status: 404, headers: { "Cache-Control": "no-store" } }
     );
   }
@@ -147,6 +199,7 @@ export async function PUT(request: NextRequest) {
       displayName: updated.displayName,
       role: updated.role,
       accountType: updated.accountType,
+      hospitalVerified: Boolean(updated.profile.hospitalVerified),
     },
     600
   );

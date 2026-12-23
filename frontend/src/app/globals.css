@@ -2808,3 +2808,363 @@ a.emergency-dial-cell span {
   }
 }
 
+/* ============================================================
+   2-Purpose Portal, Hospital Verification & Patient Survey
+   ============================================================ */
+
+.care-team-subtoggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+
+.care-team-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.care-team-btn:hover {
+  color: var(--text-primary);
+}
+
+.care-team-btn.active {
+  background: var(--bg-surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.verified-inline-icon {
+  color: var(--semantic-ok);
+}
+
+.hospital-verify-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-border);
+  background: rgba(56, 189, 248, 0.05);
+}
+
+.hospital-verify-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--accent);
+}
+
+.hospital-verify-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hospital-verify-head strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.hospital-verify-head span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.hospital-verify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hospital-code-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.hospital-code-row input {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.06em;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+}
+
+.hospital-preview-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-inset);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.hospital-preview-code strong {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 14.5px;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.hospital-verify-ok {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--semantic-ok);
+}
+
+.hospital-verify-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.hospital-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hospital-invite-create-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hospital-invite-create-row input {
+  flex: 1;
+  min-width: 220px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.profile-locked-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 13px;
+  width: fit-content;
+}
+
+.profile-locked-role strong {
+  color: var(--text-primary);
+}
+
+.step-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.step-progress-bar.compact {
+  margin-bottom: 4px;
+}
+
+.step-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.step-item.active,
+.step-item.completed {
+  color: var(--text-primary);
+}
+
+.step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+}
+
+.step-item.active .step-num {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.step-item.completed .step-num {
+  border-color: var(--semantic-ok);
+  background: var(--semantic-ok-soft);
+  color: var(--semantic-ok);
+}
+
+.step-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border-hairline);
+}
+
+.survey-step-wrap {
+  margin-top: 14px;
+}
+
+.survey-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.survey-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.survey-form input:not([type="checkbox"]) {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-family: inherit;
+}
+
+.survey-form input:not([type="checkbox"]):focus {
+  outline: none;
+  border-color: var(--accent-border);
+}
+
+.survey-intro-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.survey-intro-strip svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.survey-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.survey-condition-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.survey-consent-row {
+  flex-direction: row !important;
+  align-items: flex-start;
+  gap: 10px !important;
+  font-size: 12px !important;
+  line-height: 1.45;
+  color: var(--text-muted) !important;
+  cursor: pointer;
+}
+
+.survey-consent-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+.survey-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.survey-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.survey-modal-card {
+  width: min(100%, 640px);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 24px;
+  gap: 14px;
+}
+
+.access-restricted-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 680px;
+}
+
+.access-restricted-panel h1 {
+  margin: 4px 0 6px;
+}
+
+@media (max-width: 640px) {
+  .survey-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .hospital-code-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+

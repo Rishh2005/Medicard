@@ -53,6 +53,9 @@ export default function TravelKitPage() {
     setPreferredLanguage,
     destinationCountry,
     setDestinationCountry,
+    userProfile,
+    firebaseUser,
+    accountUser,
   } = useMediCard();
 
   const t = getTranslations(preferredLanguage);
@@ -129,6 +132,41 @@ export default function TravelKitPage() {
     } catch {
       // Ignore
     }
+  }
+
+  const savedSurvey = userProfile?.healthSurvey;
+  const hasSurveyData = Boolean(
+    savedSurvey &&
+      (savedSurvey.bloodGroup ||
+        savedSurvey.allergies ||
+        savedSurvey.currentMedications ||
+        savedSurvey.emergencyContactName ||
+        savedSurvey.emergencyContactPhone ||
+        (savedSurvey.conditions && savedSurvey.conditions.some((c) => c !== "None")))
+  );
+
+  function handleImportFromSurvey() {
+    if (!savedSurvey) return;
+    const displayName =
+      accountUser?.displayName || firebaseUser?.displayName || card.fullName;
+    const filteredConditions = (savedSurvey.conditions || [])
+      .filter((c) => c && c !== "None")
+      .join(", ");
+    setCard((prev) => ({
+      ...prev,
+      fullName: displayName || prev.fullName,
+      bloodType:
+        savedSurvey.bloodGroup && savedSurvey.bloodGroup !== "Unknown"
+          ? savedSurvey.bloodGroup
+          : prev.bloodType,
+      allergies: savedSurvey.allergies || prev.allergies,
+      medications: savedSurvey.currentMedications || prev.medications,
+      conditions: filteredConditions || prev.conditions,
+      emergencyContactName:
+        savedSurvey.emergencyContactName || prev.emergencyContactName,
+      emergencyContactPhone:
+        savedSurvey.emergencyContactPhone || prev.emergencyContactPhone,
+    }));
   }
 
   const emergencySummaryText = [
@@ -349,6 +387,15 @@ export default function TravelKitPage() {
               <h3>Offline medical &amp; insurance card</h3>
               <p>Saved privately on this device only so it stays accessible without roaming data. Use only the last 4 digits of your passport.</p>
             </div>
+            {hasSurveyData && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={handleImportFromSurvey}
+              >
+                Import from my Health Survey
+              </button>
+            )}
           </div>
 
           <form className="ws-form-card" onSubmit={handleSaveCard}>

@@ -45,7 +45,25 @@ export async function apiRequest<T>(
   return result as T;
 }
 
-export type AccountPortalType = "doctor" | "hospital";
+export type AccountPortalType = "doctor" | "hospital" | "patient";
+
+export interface PatientHealthSurvey {
+  ageGroup?: string;
+  gender?: string;
+  bloodGroup?: string;
+  heightCm?: number;
+  weightKg?: number;
+  allergies?: string;
+  conditions?: string[];
+  currentMedications?: string;
+  smokingStatus?: "never" | "former" | "occasional" | "regular" | "prefer_not";
+  exerciseFrequency?: "rarely" | "light" | "moderate" | "active";
+  primaryGoal?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  consentGiven?: boolean;
+  completedAt?: string;
+}
 
 export interface UserProfileFields {
   accountType?: AccountPortalType;
@@ -72,6 +90,10 @@ export interface UserProfileFields {
   website?: string;
   bio?: string;
   preferredLanguage?: string;
+  hospitalVerified?: boolean;
+  verificationMethod?: string;
+  onboardingCompleted?: boolean;
+  healthSurvey?: PatientHealthSurvey;
 }
 
 export interface AuthAccountSummary {
@@ -131,9 +153,11 @@ export async function signUpAccount(input: {
   username: string;
   password: string;
   displayName: string;
-  role?: "clinician" | "coordinator" | "admin";
+  role?: "clinician" | "coordinator" | "admin" | "patient";
   accountType: AccountPortalType;
+  verificationCode?: string;
   profile?: UserProfileFields;
+  healthSurvey?: PatientHealthSurvey;
 }): Promise<{ accessToken: string; user: AuthAccountSummary }> {
   const response = await fetch(`${API_BASE}/auth/signup`, {
     method: "POST",
@@ -152,12 +176,125 @@ export async function signUpAccount(input: {
     user: result.user ?? {
       username: input.username,
       displayName: input.displayName || input.username,
-      role: input.role || (input.accountType === "hospital" ? "coordinator" : "clinician"),
+      role:
+        input.accountType === "patient"
+          ? "patient"
+          : input.accountType === "hospital"
+          ? "coordinator"
+          : "clinician",
       accountType: input.accountType,
       profile: input.profile,
-      scopes: [],
+      scopes: input.accountType === "patient" ? ["records:read"] : [],
     },
   };
+}
+
+export async function requestHospitalVerificationCode(input: {
+  email: string;
+  registrationNumber: string;
+  facilityName: string;
+}): Promise<{
+  sent: boolean;
+  expiresInSeconds: number;
+  delivery: "email" | "preview";
+  previewCode?: string;
+  message: string;
+}> {
+  const res = await fetch(`${API_BASE}/auth/hospital-code`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "request_otp", ...input }),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    sent?: boolean;
+    expiresInSeconds?: number;
+    delivery?: "email" | "preview";
+    previewCode?: string;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.sent) {
+    throw new Error(data.error || "Could not send verification code.");
+  }
+  return {
+    sent: true,
+    expiresInSeconds: data.expiresInSeconds || 900,
+    delivery: data.delivery === "email" ? "email" : "preview",
+    previewCode: data.previewCode,
+    message: data.message || "Verification code sent.",
+  };
+}
+
+export async function checkHospitalVerificationCodeApi(input: {
+  email: string;
+  registrationNumber: string;
+  code: string;
+}): Promise<{ valid: boolean; method?: string; error?: string }> {
+  const res = await fetch(`${API_BASE}/auth/hospital-code`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "check_code", ...input }),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    valid?: boolean;
+    method?: string;
+    error?: string;
+  };
+  return {
+    valid: Boolean(res.ok && data.valid),
+    method: data.method,
+    error: data.error,
+  };
+}
+
+export interface HospitalInviteSummary {
+  id: string;
+  label: string;
+  createdBy: string;
+  used: boolean;
+  usedBy?: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export async function listHospitalInvitesApi(token: string): Promise<HospitalInviteSummary[]> {
+  const res = await fetch(`${API_BASE}/auth/hospital-code`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { invites?: HospitalInviteSummary[] };
+  return data.invites ?? [];
+}
+
+export async function createHospitalInviteApi(
+  token: string,
+  input: { label?: string; ttlHours?: number }
+): Promise<{
+  invite: { code: string; id: string; label: string; expiresAt: string };
+  invites: HospitalInviteSummary[];
+}> {
+  const res = await fetch(`${API_BASE}/auth/hospital-code`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ action: "create_invite", ...input }),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    invite?: { code: string; id: string; label: string; expiresAt: string };
+    invites?: HospitalInviteSummary[];
+    error?: string;
+  };
+  if (!res.ok || !data.invite) {
+    throw new Error(data.error || "Could not create invite code.");
+  }
+  return { invite: data.invite, invites: data.invites ?? [] };
 }
 
 export async function fetchServerProfile(

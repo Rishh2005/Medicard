@@ -76,7 +76,12 @@ export default function OverviewPage() {
       <div className="welcome-row">
         <div>
           <p className="eyebrow">
-            {t.overview.eyebrow} · {accountType === "hospital" ? t.status.hospitalPortal : t.status.doctorPortal}
+            {t.overview.eyebrow} ·{" "}
+            {accountType === "patient"
+              ? "Patient Portal"
+              : accountType === "hospital"
+              ? t.status.hospitalPortal
+              : t.status.doctorPortal}
           </p>
           <h1>{t.overview.title}</h1>
           <p className="muted">{t.overview.subtitle}</p>
@@ -124,22 +129,34 @@ export default function OverviewPage() {
 
         <article className="metric-card">
           <div className="metric-top">
-            <span className="metric-label">{t.overview.careWorkflows}</span>
+            <span className="metric-label">
+              {accountType === "patient" ? "Health Profile" : t.overview.careWorkflows}
+            </span>
             <div className="icon-tile" aria-hidden="true">
               <UsersRound size={17} />
             </div>
           </div>
           <div className="metric-value tabular-nums">
-            {firebaseUser ? `${openWorkflows.length} active` : "Local mode"}
+            {accountType === "patient"
+              ? "Personal"
+              : firebaseUser
+              ? `${openWorkflows.length} active`
+              : "Local mode"}
           </div>
           <div className="metric-caption">
-            {selectedFacility
+            {accountType === "patient"
+              ? "Baseline health survey & emergency contact"
+              : selectedFacility
               ? `Attached: ${selectedFacility.name}`
               : "Clinician-reviewed coordination queues"}
           </div>
           <div className="metric-foot">
-            <Link href="/clinical" className="overview-card-link">
-              {t.overview.openClinical} <ArrowUpRight size={13} />
+            <Link
+              href={accountType === "patient" ? "/profile" : "/clinical"}
+              className="overview-card-link"
+            >
+              {accountType === "patient" ? "Open health profile" : t.overview.openClinical}{" "}
+              <ArrowUpRight size={13} />
             </Link>
           </div>
         </article>
@@ -178,7 +195,13 @@ export default function OverviewPage() {
           <div>
             <h3>{t.nav.profile}</h3>
             <p>
-              Manage your {accountType === "hospital" ? "hospital capacity, departments, and 24×7 desk" : "medical credentials, specialty, OPD hours, and fees"} plus spoken languages.
+              Manage your{" "}
+              {accountType === "patient"
+                ? "basic health survey, allergies, daily medications, blood group, and emergency contact"
+                : accountType === "hospital"
+                ? "hospital capacity, departments, verification invite codes, and 24×7 desk"
+                : "medical credentials, specialty, OPD hours, and fees"}{" "}
+              plus spoken languages.
             </p>
           </div>
           <ArrowUpRight size={16} className="module-arrow" />
@@ -223,31 +246,35 @@ export default function OverviewPage() {
           <ArrowUpRight size={16} className="module-arrow" />
         </Link>
 
-        <Link href="/clinical" className="module-card">
-          <div className="icon-tile violet">
-            <ClipboardList size={18} />
-          </div>
-          <div>
-            <h3>Clinical &amp; Identity</h3>
-            <p>
-              FHIR record lookup, sovereign identity QR encryption and scanning, deterministic clinical review routing, and care workflows.
-            </p>
-          </div>
-          <ArrowUpRight size={16} className="module-arrow" />
-        </Link>
+        {accountType !== "patient" && (
+          <>
+            <Link href="/clinical" className="module-card">
+              <div className="icon-tile violet">
+                <ClipboardList size={18} />
+              </div>
+              <div>
+                <h3>Clinical &amp; Identity</h3>
+                <p>
+                  FHIR record lookup, sovereign identity QR encryption and scanning, deterministic clinical review routing, and care workflows.
+                </p>
+              </div>
+              <ArrowUpRight size={16} className="module-arrow" />
+            </Link>
 
-        <Link href="/data-fabric" className="module-card">
-          <div className="icon-tile green">
-            <Database size={18} />
-          </div>
-          <div>
-            <h3>Data &amp; Search</h3>
-            <p>
-              PostgreSQL transactions, MongoDB flexible schemas, Redis fast cache, Cassandra heavy writes, Elasticsearch search, and Neo4j relationships.
-            </p>
-          </div>
-          <ArrowUpRight size={16} className="module-arrow" />
-        </Link>
+            <Link href="/data-fabric" className="module-card">
+              <div className="icon-tile green">
+                <Database size={18} />
+              </div>
+              <div>
+                <h3>Data &amp; Search</h3>
+                <p>
+                  PostgreSQL transactions, MongoDB flexible schemas, Redis fast cache, Cassandra heavy writes, Elasticsearch search, and Neo4j relationships.
+                </p>
+              </div>
+              <ArrowUpRight size={16} className="module-arrow" />
+            </Link>
+          </>
+        )}
 
         <Link href="/assistant" className="module-card">
           <div className="icon-tile violet">

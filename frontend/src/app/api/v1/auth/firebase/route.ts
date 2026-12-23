@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import firebaseConfig from "../../../../../../../firebase-applet-config.json";
 import { issueToken } from "@/lib/server/auth";
 import { getConfig } from "@/lib/server/config";
-import { cassandraWriteEvent } from "@/lib/server/polyglot";
+import { cassandraWriteEvent, findSqlUser } from "@/lib/server/polyglot";
 
 export const dynamic = "force-dynamic";
 
@@ -14,14 +14,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "invalid_input" }, { status: 400 });
   }
 
+  const parsedBody =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as { idToken?: unknown; accountType?: unknown })
+      : {};
+
   const idToken =
-    body && typeof body === "object" && !Array.isArray(body) && typeof (body as { idToken?: unknown }).idToken === "string"
-      ? (body as { idToken: string }).idToken.trim()
-      : "";
+    typeof parsedBody.idToken === "string" ? parsedBody.idToken.trim() : "";
 
   if (!idToken) {
     return NextResponse.json({ error: "missing_id_token" }, { status: 400 });
   }
+
+  const requestedType =
+    parsedBody.accountType === "doctor" || parsedBody.accountType === "patient"
+      ? parsedBody.accountType
+      : "patient";
 
   try {
     const verifyRes = await fetch(
@@ -61,16 +69,26 @@ export async function POST(request: NextRequest) {
 
     const config = getConfig();
     const subject = user.email || user.localId;
-    const scopes = user.emailVerified
-      ? ["records:read", "records:write", "clinical:route", "identity:verify"]
-      : ["records:read", "records:write", "clinical:route"];
+
+    // Authoritative stored accountType prevents patients from requesting elevated scopes
+    const existing = findSqlUser(subject);
+    const resolvedType = existing?.accountType || requestedType;
+
+    // Least-privilege scopes: patients only get records:read
+    const scopes =
+      resolvedType === "patient"
+        ? ["records:read"]
+        : user.emailVerified
+        ? ["records:read", "records:write", "clinical:route", "identity:verify"]
+        : ["records:read", "records:write", "clinical:route"];
+
     const accessToken = issueToken(subject, scopes, config);
 
     cassandraWriteEvent({
       partitionKey: "auth-events",
       eventType: "FIREBASE_TOKEN_EXCHANGE",
       actor: subject,
-      payload: { emailVerified: Boolean(user.emailVerified) },
+      payload: { emailVerified: Boolean(user.emailVerified), accountType: resolvedType },
     });
 
     return NextResponse.json(
@@ -79,6 +97,7 @@ export async function POST(request: NextRequest) {
         token_type: "Bearer",
         expires_in: config.ACCESS_TOKEN_TTL_SECONDS,
         scopes,
+        accountType: resolvedType,
         emailVerified: Boolean(user.emailVerified),
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }

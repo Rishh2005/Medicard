@@ -75,17 +75,25 @@ export async function POST(request: NextRequest) {
   }
   loginFailures.delete(limitKey);
 
-  const actualType = authResult.accountType === "hospital" ? "hospital" : "doctor";
+  const actualType: "doctor" | "hospital" | "patient" =
+    authResult.accountType === "hospital"
+      ? "hospital"
+      : authResult.accountType === "patient"
+      ? "patient"
+      : "doctor";
   if (
-    (accountType === "doctor" || accountType === "hospital") &&
+    (accountType === "doctor" || accountType === "hospital" || accountType === "patient") &&
     accountType !== actualType
   ) {
+    const label =
+      actualType === "hospital"
+        ? "Hospital"
+        : actualType === "patient"
+        ? "Patient"
+        : "Doctor";
     return NextResponse.json(
       {
-        error:
-          actualType === "hospital"
-            ? "This account is registered as a Hospital. Please switch to Hospital sign-in."
-            : "This account is registered as a Doctor. Please switch to Doctor sign-in.",
+        error: `This account is registered as a ${label}. Please switch to the ${label} sign-in tab.`,
       },
       { status: 403, headers: { "Cache-Control": "no-store" } }
     );

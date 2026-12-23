@@ -6,7 +6,7 @@ export interface AuthUserAccount {
   password_hash: string;
   scopes: string[];
   role?: string;
-  accountType?: "doctor" | "hospital";
+  accountType?: "doctor" | "hospital" | "patient";
   displayName?: string;
 }
 

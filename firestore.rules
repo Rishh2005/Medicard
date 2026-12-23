@@ -59,6 +59,10 @@ service cloud.firestore {
           'website',
           'bio',
           'preferredLanguage',
+          'hospitalVerified',
+          'verificationMethod',
+          'onboardingCompleted',
+          'healthSurvey',
           'createdAt',
           'updatedAt'
         ])
@@ -67,8 +71,8 @@ service cloud.firestore {
         && data.displayName is string
         && data.displayName.size() >= 1
         && data.displayName.size() <= 120
-        && data.role in ['clinician', 'doctor', 'hospital']
-        && (!('accountType' in data) || data.accountType in ['doctor', 'hospital'])
+        && data.role in ['clinician', 'doctor', 'hospital', 'patient']
+        && (!('accountType' in data) || data.accountType in ['doctor', 'hospital', 'patient'])
         && (!('department' in data) || (data.department is string && data.department.size() <= 120))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('emergencyPhone' in data) || (data.emergencyPhone is string && data.emergencyPhone.size() <= 40))
@@ -92,6 +96,10 @@ service cloud.firestore {
         && (!('website' in data) || (data.website is string && data.website.size() <= 240 && (data.website == '' || data.website.matches('^https://.*'))))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 600))
         && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 12))
+        && (!('hospitalVerified' in data) || data.hospitalVerified is bool)
+        && (!('verificationMethod' in data) || (data.verificationMethod is string && data.verificationMethod.size() <= 40))
+        && (!('onboardingCompleted' in data) || data.onboardingCompleted is bool)
+        && (!('healthSurvey' in data) || (data.healthSurvey is map && data.healthSurvey.keys().size() <= 20))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -155,6 +163,7 @@ service cloud.firestore {
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming())
+        && (!('hospitalVerified' in incoming()) || incoming().hospitalVerified == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -167,11 +176,11 @@ service cloud.firestore {
             && existing().ownerId == request.auth.uid
             && incoming().ownerId == existing().ownerId
             && incoming().role == existing().role
+            && (!('accountType' in existing()) || incoming().accountType == existing().accountType)
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName',
-              'accountType',
               'department',
               'phone',
               'emergencyPhone',
@@ -195,6 +204,8 @@ service cloud.firestore {
               'website',
               'bio',
               'preferredLanguage',
+              'onboardingCompleted',
+              'healthSurvey',
               'updatedAt'
             ])
           )

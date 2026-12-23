@@ -29,6 +29,7 @@ import {
   where,
 } from "firebase/firestore";
 import firebaseConfig from "../../../firebase-applet-config.json";
+import type { PatientHealthSurvey } from "./api";
 
 export const WORKSPACE_SCOPES = [
   "https://www.googleapis.com/auth/drive",
@@ -286,8 +287,8 @@ export interface WorkspaceLinkRecord {
 export interface UserProfileData {
   ownerId: string;
   displayName: string;
-  role: "clinician" | "doctor" | "hospital";
-  accountType?: "doctor" | "hospital";
+  role: "clinician" | "doctor" | "hospital" | "patient";
+  accountType?: "doctor" | "hospital" | "patient";
   department?: string;
   phone?: string;
   emergencyPhone?: string;
@@ -311,6 +312,9 @@ export interface UserProfileData {
   website?: string;
   bio?: string;
   preferredLanguage?: string;
+  hospitalVerified?: boolean;
+  onboardingCompleted?: boolean;
+  healthSurvey?: PatientHealthSurvey;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -320,12 +324,12 @@ const syncedProfileKeys = new Map<string, string>();
 
 export async function ensureUserProfile(
   user: User,
-  accountType?: "doctor" | "hospital"
+  accountType?: "doctor" | "hospital" | "patient"
 ): Promise<void> {
   if (!VALID_ID_REGEX.test(user.uid)) return;
   const displayName =
-    (user.displayName || user.email || "MediCard Clinician").trim().slice(0, 120) ||
-    "MediCard Clinician";
+    (user.displayName || user.email || "MediCard User").trim().slice(0, 120) ||
+    "MediCard User";
   const cacheKey = `${user.uid}:${displayName}:${accountType || ""}`;
   if (syncedProfileKeys.get(user.uid) === cacheKey) return;
 
@@ -340,11 +344,13 @@ export async function ensureUserProfile(
     try {
       const snap = await getDoc(ref);
       if (!snap.exists()) {
+        const resolvedType = accountType || "patient";
         await setDoc(ref, {
           ownerId: user.uid,
           displayName,
-          role: "clinician",
-          ...(accountType ? { accountType } : { accountType: "doctor" }),
+          role: resolvedType === "patient" ? "patient" : "clinician",
+          accountType: resolvedType,
+          onboardingCompleted: resolvedType !== "patient",
           country: "India",
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -398,7 +404,12 @@ export async function saveUserProfile(
   const ref = doc(db, "users", uid);
   const cleanPayload: Record<string, unknown> = {
     displayName: (patch.displayName || "MediCard User").trim().slice(0, 120),
-    accountType: patch.accountType === "hospital" ? "hospital" : "doctor",
+    accountType:
+      patch.accountType === "hospital"
+        ? "hospital"
+        : patch.accountType === "doctor"
+        ? "doctor"
+        : "patient",
     updatedAt: serverTimestamp(),
   };
 
@@ -446,18 +457,51 @@ export async function saveUserProfile(
   if (Array.isArray(patch.languagesSpoken)) {
     cleanPayload.languagesSpoken = patch.languagesSpoken.map((l) => l.trim().slice(0, 40)).filter(Boolean).slice(0, 30);
   }
+  if (typeof patch.onboardingCompleted === "boolean") {
+    cleanPayload.onboardingCompleted = patch.onboardingCompleted;
+  }
+  if (patch.healthSurvey && typeof patch.healthSurvey === "object") {
+    const s = patch.healthSurvey;
+    const cleanSurvey: Record<string, unknown> = {};
+    if (typeof s.ageGroup === "string") cleanSurvey.ageGroup = s.ageGroup.trim().slice(0, 32);
+    if (typeof s.gender === "string") cleanSurvey.gender = s.gender.trim().slice(0, 40);
+    if (typeof s.bloodGroup === "string") cleanSurvey.bloodGroup = s.bloodGroup.trim().slice(0, 16);
+    if (typeof s.heightCm === "number" && Number.isFinite(s.heightCm)) cleanSurvey.heightCm = Math.round(s.heightCm);
+    if (typeof s.weightKg === "number" && Number.isFinite(s.weightKg)) cleanSurvey.weightKg = Math.round(s.weightKg);
+    if (typeof s.allergies === "string") cleanSurvey.allergies = s.allergies.trim().slice(0, 300);
+    if (Array.isArray(s.conditions)) cleanSurvey.conditions = s.conditions.map((c) => c.trim().slice(0, 60)).filter(Boolean).slice(0, 15);
+    if (typeof s.currentMedications === "string") cleanSurvey.currentMedications = s.currentMedications.trim().slice(0, 300);
+    if (typeof s.smokingStatus === "string") cleanSurvey.smokingStatus = s.smokingStatus.slice(0, 20);
+    if (typeof s.exerciseFrequency === "string") cleanSurvey.exerciseFrequency = s.exerciseFrequency.slice(0, 20);
+    if (typeof s.primaryGoal === "string") cleanSurvey.primaryGoal = s.primaryGoal.trim().slice(0, 100);
+    if (typeof s.emergencyContactName === "string") cleanSurvey.emergencyContactName = s.emergencyContactName.trim().slice(0, 120);
+    if (typeof s.emergencyContactPhone === "string") cleanSurvey.emergencyContactPhone = s.emergencyContactPhone.trim().slice(0, 40);
+    if (typeof s.consentGiven === "boolean") cleanSurvey.consentGiven = s.consentGiven;
+    if (typeof s.completedAt === "string") cleanSurvey.completedAt = s.completedAt.slice(0, 40);
+    cleanPayload.healthSurvey = cleanSurvey;
+  }
 
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
+      const resolvedType =
+        patch.accountType === "hospital"
+          ? "hospital"
+          : patch.accountType === "doctor"
+          ? "doctor"
+          : "patient";
       await setDoc(ref, {
         ownerId: uid,
-        role: "clinician",
+        role: resolvedType === "patient" ? "patient" : "clinician",
         ...cleanPayload,
+        accountType: resolvedType,
         createdAt: serverTimestamp(),
       });
     } else {
-      await setDoc(ref, cleanPayload, { merge: true });
+      // Do not overwrite immutable role/accountType on update
+      const updatePayload = { ...cleanPayload };
+      delete updatePayload.accountType;
+      await setDoc(ref, updatePayload, { merge: true });
     }
     syncedProfileKeys.delete(uid);
   } catch (error) {
