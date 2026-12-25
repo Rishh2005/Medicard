@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import firebaseConfig from "../../../../../../../firebase-applet-config.json";
+import firebaseConfig from "../../../../../../firebase-applet-config.json";
 import { issueToken } from "@/lib/server/auth";
 import { getConfig } from "@/lib/server/config";
 import { consumeHospitalVerificationCode } from "@/lib/server/hospitalCodes";

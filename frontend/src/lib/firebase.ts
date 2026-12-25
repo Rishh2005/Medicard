@@ -32,7 +32,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import firebaseConfig from "../../../firebase-applet-config.json";
+import firebaseConfig from "../../firebase-applet-config.json";
 import type { PatientHealthSurvey } from "./api";
 
 export const WORKSPACE_SCOPES = [

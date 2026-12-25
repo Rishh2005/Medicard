@@ -9,14 +9,18 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@google/genai": "^2.4.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
+    "@vis.gl/react-google-maps": "^1.10.2",
+    "firebase": "^13.5.1",
     "html5-qrcode": "2.3.8",
     "lucide-react": "0.468.0",
     "next": "14.2.35",
     "qrcode.react": "4.2.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
+    "recharts": "^3.11.3",
     "swr": "^2.5.1"
   },
   "devDependencies": {
