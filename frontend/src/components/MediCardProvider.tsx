@@ -1525,7 +1525,7 @@ export function MediCardProvider({
   }, [firebaseUser]);
 
   const isPublicOfflineRoute =
-    pathname === "/offline" || pathname === "/travel-kit" || pathname === "/legal";
+    pathname === "/offline" || pathname === "/travel-kit" || pathname === "/legal" || pathname === "/triage";
   const accountType: AccountPortalType =
     userProfile?.accountType || accountUser?.accountType || "patient";
 
