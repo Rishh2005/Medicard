@@ -14,6 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Stethoscope,
   Trash2,
   UserRound,
   UsersRound,
@@ -89,6 +90,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           { href: "/", label: t.nav.overview || "Home", icon: Activity },
           { href: "/health-card", label: "QR Health Card", icon: QrCode },
           { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/triage", label: "Symptom Triage", icon: Stethoscope },
           { href: "/profile", label: t.nav.profile || "My Health", icon: UserRound },
           { href: "/travel-kit", label: t.nav.travelAid || "Emergency Card", icon: ShieldAlert },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
@@ -99,6 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? [
           { href: "/", label: t.nav.overview || "Hospital Center", icon: Activity },
           { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/triage", label: "Symptom Triage", icon: Stethoscope },
           { href: "/patients", label: "Patients", icon: UsersRound },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
           { href: "/clinical", label: t.nav.clinical || "Records & Check-in", icon: ClipboardList },
@@ -110,6 +113,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       : [
           { href: "/", label: t.nav.overview || "Doctor Desk", icon: Activity },
           { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/triage", label: "Symptom Triage", icon: Stethoscope },
           { href: "/patients", label: "Patients", icon: UsersRound },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
           { href: "/clinical", label: t.nav.clinical || "Medical Records", icon: ClipboardList },
