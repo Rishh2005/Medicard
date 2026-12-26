@@ -10,10 +10,10 @@ import {
   LogOut,
   MapPin,
   Menu,
+  Mic,
   QrCode,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trash2,
   UserRound,
   UsersRound,
@@ -88,7 +88,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? [
           { href: "/", label: t.nav.overview || "Home", icon: Activity },
           { href: "/health-card", label: "QR Health Card", icon: QrCode },
-          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Mic },
           { href: "/profile", label: t.nav.profile || "My Health", icon: UserRound },
           { href: "/travel-kit", label: t.nav.travelAid || "Emergency Card", icon: ShieldAlert },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
@@ -98,7 +98,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       : accountType === "hospital"
       ? [
           { href: "/", label: t.nav.overview || "Hospital Center", icon: Activity },
-          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Mic },
           { href: "/patients", label: "Patients", icon: UsersRound },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
           { href: "/clinical", label: t.nav.clinical || "Records & Check-in", icon: ClipboardList },
@@ -109,7 +109,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         ]
       : [
           { href: "/", label: t.nav.overview || "Doctor Desk", icon: Activity },
-          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Sparkles },
+          { href: "/assistant", label: t.nav.aiAssistant || "Voice & Assistant", icon: Mic },
           { href: "/patients", label: "Patients", icon: UsersRound },
           { href: "/scheduling", label: t.nav.scheduling || "Appointments", icon: CalendarClock },
           { href: "/clinical", label: t.nav.clinical || "Medical Records", icon: ClipboardList },
@@ -124,14 +124,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       ? [
           { href: "/", label: "Home", icon: Activity },
           { href: "/health-card", label: "Card QR", icon: QrCode },
-          { href: "/assistant", label: "Voice", icon: Sparkles },
+          { href: "/assistant", label: "Voice", icon: Mic },
           { href: "/care-network", label: "Hospitals", icon: MapPin },
           { href: "/profile", label: "Profile", icon: UserRound },
         ]
       : [
           { href: "/", label: "Home", icon: Activity },
           { href: "/patients", label: "Patients", icon: UsersRound },
-          { href: "/assistant", label: "Voice", icon: Sparkles },
+          { href: "/assistant", label: "Voice", icon: Mic },
           { href: "/scheduling", label: "Visits", icon: CalendarClock },
           { href: "/profile", label: "Profile", icon: UserRound },
         ];
@@ -368,7 +368,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       role="menuitem"
                       onClick={() => setAvatarOpen(false)}
                     >
-                      <Sparkles size={16} />
+                      <Mic size={16} />
                       <span>Voice &amp; Assistant</span>
                     </Link>
                   </div>
@@ -448,6 +448,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link href="/legal?tab=privacy">Privacy</Link>
               <span>·</span>
               <span>22 Indian languages</span>
+              <a
+                href="https://groq.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="groq-attribution-link"
+                aria-label="Powered by Groq for fast inference."
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="https://console.groq.com/powered-by-groq-dark.svg"
+                  alt="Powered by Groq for fast inference."
+                  className="groq-attribution-img"
+                />
+              </a>
             </span>
           </footer>
         </div>

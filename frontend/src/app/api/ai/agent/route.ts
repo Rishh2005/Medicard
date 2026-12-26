@@ -5,6 +5,7 @@ import {
   getLanguageMeta,
   isValidLanguage,
 } from "@/lib/i18n/languages";
+import { resolveEffectiveSpeakLang } from "@/lib/i18n/speech";
 import {
   detectPromptInjection,
   maskPiiText,
@@ -32,6 +33,8 @@ import {
   findNearbyCareFacilities,
   parseHospitalSearchIntent,
 } from "@/lib/server/careNetworkLookup";
+import { sanitizeMedicalOutput } from "@/lib/server/antiHallucination";
+import { callPythonJson } from "@/lib/server/pythonBridge";
 
 export const dynamic = "force-dynamic";
 
@@ -99,6 +102,29 @@ export async function POST(request: NextRequest) {
     : preferredLang === "hi"
     ? "en"
     : "hi";
+
+  // Delegate to the Python chatbot backend when running (handles SQLite history, OSM, RAG, automation & guardrails)
+  const pyRes = await callPythonJson<Record<string, unknown>>("/api/agent", {
+    method: "POST",
+    body: {
+      message: rawMessage,
+      mode,
+      portal,
+      sourceLang,
+      targetLang,
+      preferredLanguage: preferredLang,
+      health: body.health,
+      userCoords: body.userCoords,
+      history: body.history,
+    },
+    timeoutMs: 9000,
+  });
+  if (pyRes && pyRes.status === 200 && typeof pyRes.data?.reply === "string") {
+    return NextResponse.json(pyRes.data, {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
 
   // Safety check: block prompt injection attempts calmly
   const injection = detectPromptInjection(rawMessage);
@@ -333,7 +359,7 @@ export async function POST(request: NextRequest) {
       {
         reply: det.reply,
         spokenReply: det.spokenReply,
-        speakLang: preferredLang,
+        speakLang: det.speakLang || resolveEffectiveSpeakLang(preferredLang, det.spokenReply || det.reply),
         actions: safeActions,
         provider: "instant_agent",
       },
@@ -361,7 +387,7 @@ export async function POST(request: NextRequest) {
   const systemContent = [
     SYSTEM_PROMPT_POLICY,
     roleNote,
-    `Respond in ${langName}.`,
+    `Default user language: ${langName}. If the user speaks or writes in another Indian language (Hindi, Bengali, Tamil, Telugu, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Urdu, Odia, Assamese, Maithili, Santali, Kashmiri, Nepali, Konkani, Sindhi, Dogri, Manipuri, Bodo, Sanskrit) or code-mixed speech (Hinglish, Tanglish, Banglish), reply naturally in that exact same language or style using clear everyday words suitable for speaking aloud.`,
     "NEVER invent, guess, or fabricate hospital names, clinic addresses, distances, or phone numbers. If the user wants nearby hospitals, tell them to open Find Hospitals (/care-network) and enter their city or tap GPS.",
     "You can also briefly mention that the user can ask you to open any page (Emergency Card, Find Hospitals, Appointments, My Health, or Patients for staff), translate into any of 22 Indian languages, or read their health summary aloud.",
   ].join("\n\n");
@@ -378,13 +404,14 @@ export async function POST(request: NextRequest) {
         model: pick.model || GROQ_CHAT_SMART_MODEL,
         messages,
         temperature: 0.35,
-        maxTokens: 600,
+        maxTokens: 900,
       });
+      const cleanPrimary = sanitizeMedicalOutput(res.text, false).text;
       return NextResponse.json(
         {
-          reply: res.text,
-          spokenReply: res.text.replace(/\*\*/g, "").slice(0, 500),
-          speakLang: preferredLang,
+          reply: cleanPrimary,
+          spokenReply: cleanPrimary.replace(/\*\*/g, "").slice(0, 500),
+          speakLang: resolveEffectiveSpeakLang(preferredLang, cleanPrimary),
           actions: [],
           provider: "groq",
         },
@@ -396,13 +423,14 @@ export async function POST(request: NextRequest) {
           model: GROQ_CHAT_FAST_MODEL,
           messages,
           temperature: 0.35,
-          maxTokens: 500,
+          maxTokens: 900,
         });
+        const cleanRetry = sanitizeMedicalOutput(retry.text, false).text;
         return NextResponse.json(
           {
-            reply: retry.text,
-            spokenReply: retry.text.replace(/\*\*/g, "").slice(0, 500),
-            speakLang: preferredLang,
+            reply: cleanRetry,
+            spokenReply: cleanRetry.replace(/\*\*/g, "").slice(0, 500),
+            speakLang: resolveEffectiveSpeakLang(preferredLang, cleanRetry),
             actions: [],
             provider: "groq",
           },
@@ -428,11 +456,12 @@ export async function POST(request: NextRequest) {
       });
       const text = interaction.output_text?.trim() || "";
       if (text) {
+        const cleanGem = sanitizeMedicalOutput(text, false).text;
         return NextResponse.json(
           {
-            reply: text,
-            spokenReply: text.replace(/\*\*/g, "").slice(0, 500),
-            speakLang: preferredLang,
+            reply: cleanGem,
+            spokenReply: cleanGem.replace(/\*\*/g, "").slice(0, 500),
+            speakLang: resolveEffectiveSpeakLang(preferredLang, cleanGem),
             actions: [],
             provider: "gemini",
           },

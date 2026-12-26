@@ -224,6 +224,7 @@ export async function testConnection(): Promise<void> {
 }
 
 if (typeof window !== "undefined") {
+  auth.useDeviceLanguage();
   void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
   void testConnection();
 }

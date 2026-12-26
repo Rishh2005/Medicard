@@ -1,15 +1,46 @@
-# Backend configuration
+# MediCard Python Chatbot, Voice & Automation Backend
 
-`MEDICARD_AUTH_USERS_JSON` is a JSON object mapping account names to objects containing a PBKDF2-SHA256 password hash and a list of allowed scopes:
+Zero-dependency Python 3.11 server powering the MediCard chatbot, voice translation, SQLite persistence, real OpenStreetMap hospital lookup, anti-hallucination guardrails, and role-checked automation.
 
-```json
-{"clinician":{"password_hash":"pbkdf2:sha256:600000$<salt>$<hex-digest>","scopes":["records:read","records:write","clinical:route","identity:verify"]}}
+## Run locally (no pip installs needed)
+
+```bash
+python3 backend/chatbot_server.py
 ```
 
-Generate a digest with `python -c "from werkzeug.security import generate_password_hash; import getpass; print(generate_password_hash(getpass.getpass(), method='pbkdf2:sha256:600000'))"`, then store the resulting string as a deployment secret. Never put real credentials in source control. The API has no public account-registration route.
+By default it runs at `http://127.0.0.1:8090` and stores tickets, refunds, reminders, conversations, RAG documents, and audit logs durably in `backend/data/medicard_chatbot.db`.
 
-Supported scopes are `records:read`, `records:read:full`, `records:write`, `clinical:route`, and `identity:verify`. Grant `records:read:full` only to accounts that require unmasked Patient resources.
+## Run automated tests
 
-The trusted issuer must provision its own Ed25519 key pair outside MediCard. Configure the issuer's raw 32-byte public key, base64url-encoded without padding, as `IDENTITY_PUBLIC_KEY`; never configure or upload the issuer private key to this application.
+```bash
+python3 backend/test_chatbot.py
+```
 
-The accepted clinical input is an HL7 FHIR R4 Bundle validated with `fhir.resources`. A Bundle is restricted to exactly one Patient entry for safe per-patient storage. The routing engine is explainable administrative triage only; it is not trained or cleared for diagnosis or treatment.
+## Optional environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PYTHON_PORT` | `8090` | Server port |
+| `PYTHON_HOST` | `127.0.0.1` | Bind address |
+| `MEDICARD_SQLITE_PATH` | `backend/data/medicard_chatbot.db` | SQLite database file |
+| `GROQ_API_KEY` | _(optional)_ | Enables live Groq Whisper speech transcription and fast AI chat/translation |
+| `GEMINI_API_KEY` | _(optional)_ | Optional secondary AI fallback |
+
+When no external API keys are set, the backend automatically uses its built-in medical care guide, 22+ multilingual offline phrasebook, OpenStreetMap locator, SQLite automation, and browser speech recognition.
+
+## Endpoints
+
+- `GET /health` — Server status, active provider, SQLite counts
+- `GET /api/voice` — Voice capability (`voiceReady`, engine, language & phrase counts)
+- `POST /api/voice` — Multipart Whisper transcription (if configured) or JSON translation
+- `POST /api/agent` — Unified voice/chat agent (safety, translation, OSM hospital lookup, automation, RAG, anti-hallucination)
+- `POST /api/chat` — Care Coordinator chat endpoint
+- `GET/POST /api/actions` — Durable tickets, refunds, and reminders (accepts both flat and nested payloads; patient vs staff RBAC)
+- `GET/POST/PATCH/DELETE /api/reminders` — Medicine & appointment reminder CRUD
+- `GET/POST/DELETE /api/rag` — Verified knowledge base search & document management
+- `GET /api/history?sessionId=...` — Persisted conversation history
+- `GET /api/eval` — Built-in guardrail, anti-hallucination, RAG, RBAC, and automation evaluation suite
+
+## Connecting the Next.js frontend
+
+Set `PYTHON_BACKEND_URL=http://127.0.0.1:8090` in the frontend environment. When the Python backend is reachable, the Next.js `/api/ai/*` routes forward automatically to it; when unreachable, they fall back cleanly to the built-in in-process handlers.

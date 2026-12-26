@@ -9,7 +9,6 @@ import {
   PhoneCall,
   PhoneOff,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -76,8 +75,7 @@ export function VoiceAgentPopup() {
           aria-label="Open MediCard Voice Agent"
           title="Talk to MediCard Voice Agent"
         >
-          <span className="voice-fab-ring" aria-hidden="true" />
-          <Mic size={22} />
+          <Mic size={19} />
           <span className="voice-fab-label">Voice Agent</span>
         </button>
       )}
@@ -91,7 +89,7 @@ export function VoiceAgentPopup() {
         >
           <div className="voice-popup-head">
             <div className="voice-popup-title">
-              <Sparkles size={17} />
+              <Mic size={17} />
               <div>
                 <b>MediCard Voice Agent</b>
                 <small>
@@ -324,7 +322,8 @@ export function VoiceAgentPopup() {
                       action.type === "sign_out" ||
                       action.type === "update_health" ||
                       action.type === "create_ticket" ||
-                      action.type === "create_refund"
+                      action.type === "create_refund" ||
+                      action.type === "create_reminder"
                     ) {
                       return (
                         <button

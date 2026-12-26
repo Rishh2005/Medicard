@@ -31,11 +31,19 @@ export interface NearbyFacilitiesResult {
   notice?: string;
 }
 
+const APP_REF_URL = (process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "https://medixcard.netlify.app").trim();
+
 const OSM_HEADERS = {
-  "User-Agent": "MediCardHealthApp/1.0 (https://medixcard.netlify.app)",
+  "User-Agent": `MediCardHealthApp/1.0 (${APP_REF_URL})`,
   Accept: "application/json",
   "Accept-Language": "en",
 };
+
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://lz4.overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
 
 const MEDICAL_TYPES = new Set([
   "hospital",
@@ -416,18 +424,27 @@ export async function findNearbyCareFacilities(input: {
     5
   )},${center.lng.toFixed(5)}););out center 25;`;
 
-  const overpassPromise = fetchJsonWithTimeout<{ elements?: OverpassElement[] }>(
-    "https://overpass-api.de/api/interpreter",
-    {
-      method: "POST",
-      headers: {
-        ...OSM_HEADERS,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: `data=${encodeURIComponent(overpassQuery)}`,
-    },
-    3800
-  );
+  const overpassPromise = (async (): Promise<{ elements?: OverpassElement[] } | null> => {
+    const body = `data=${encodeURIComponent(overpassQuery)}`;
+    for (const endpoint of OVERPASS_ENDPOINTS) {
+      const data = await fetchJsonWithTimeout<{ elements?: OverpassElement[] }>(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            ...OSM_HEADERS,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body,
+        },
+        3600
+      );
+      if (data && Array.isArray(data.elements)) {
+        return data;
+      }
+    }
+    return null;
+  })();
 
   const [boundedGroups, combinedRows, overpassData] = await Promise.all([
     Promise.all(nominatimPromises),
@@ -604,18 +621,19 @@ export function parseHospitalSearchIntent(message: string): {
   const raw = message.trim();
   const lower = raw.toLowerCase();
 
-  const facilityWord = /\b(hospitals?|clinics?|pharmac(?:y|ies)|medical cent(?:er|re)s?|chemist|urgent care|emergency room)\b/i;
+  const facilityWord =
+    /(?:\b(?:hospitals?|clinics?|pharmac(?:y|ies)|medical cent(?:er|re)s?|chemist|urgent care|emergency room|aspatal|dawakhana|dawa(?:i)? ki dukaan|medical store)\b|अस्पताल|हॉस्पिटल|दवाखाना|क्लीनिक|दवा की दुकान|मेडिकल स्टोर|হাসপাতাল|ক্লিনিক|ওষুধের দোকান|மருத்துவமனை|ஆஸ்பத்திரி|மருந்தகம்|ఆసుపత్రి|క్లినిక్|మందుల షాప్|रुग्णालय|दवाखाना|मेडिकल दुकान|હોસ્પિટલ|દવાખાનું|ಆಸ್ಪತ್ರೆ|ಹಾಸ್ಪಿಟಲ್|ಮೆಡಿಕಲ್ ಶಾಪ್|ആശുപത്രി|മെഡിക്കൽ ഷോപ്പ്|ਹਸਪਤਾਲ|ਕਲੀਨਿਕ|ہسپتال|اسپتال|دواخانہ)/i;
   const searchCue =
-    /\b(near(?:by|est)?|closest|find|search|locate|look up|list|show|give|around|within|in\s+[a-z0-9]|map)\b/i;
+    /(?:\b(?:near(?:by|est)?|closest|find|search|locate|look up|list|show|give|around|within|in\s+[a-z0-9]|map|paas|nazdeek|nazdik|dikhao|batao|kahan)\b|पास|नज़दीक|नजदीक|दिखाओ|बताओ|कहाँ|कहां|খোঁজো|কাছের|அருகில்|దగ్గరలో|जवळ|નજીક|ಹತ್ತಿರ|അടുത്ത്|ਨੇੜੇ|قریب)/i;
 
-  const hasFacilityWord = facilityWord.test(lower);
-  const hasSearchCue = searchCue.test(lower);
+  const hasFacilityWord = facilityWord.test(raw);
+  const hasSearchCue = searchCue.test(raw);
 
   const isHospitalQuery =
     hasFacilityWord &&
     (hasSearchCue ||
-      /^(?:nearby\s+|nearest\s+|closest\s+)?(?:hospitals?|clinics?|pharmac(?:y|ies))(?:\s+near\s+me)?\??$/i.test(
-        lower
+      /^(?:nearby\s+|nearest\s+|closest\s+)?(?:hospitals?|clinics?|pharmac(?:y|ies)|अस्पताल|हॉस्पिटल|হাসপাতাল|மருத்துவமனை|ఆసుపత్రి)(?:\s+near\s+me)?\??$/i.test(
+        raw
       ));
 
   if (!isHospitalQuery) {
@@ -629,9 +647,9 @@ export function parseHospitalSearchIntent(message: string): {
   }
 
   let category: CareCategory = "hospital";
-  if (/\bpharmac(?:y|ies)|chemist|medical store\b/i.test(lower)) category = "pharmacy";
+  if (/\b(?:pharmac(?:y|ies)|chemist|medical store|dawakhana|dawa(?:i)? ki dukaan)\b|दवा की दुकान|मेडिकल स्टोर|ওষুধের দোকান|மருந்தகம்|మందుల షాప్|మెడికల్|ಮೆಡಿಕಲ್ ಶಾಪ್|മെഡിക്കൽ ഷോപ്പ്|دواخانہ/i.test(raw)) category = "pharmacy";
   else if (/\brehab|physiotherap/i.test(lower)) category = "rehab";
-  else if (/\bclinics?\b/i.test(lower) && !/\bhospitals?\b/i.test(lower)) category = "clinic";
+  else if (/\bclinics?\b|क्लीनिक|ক্লিনিক|క్లినిక్|ਕਲੀਨਿਕ/i.test(raw) && !/\bhospitals?\b|अस्पताल|हॉस्पिटल|হাসপাতাল|மருத்துவமனை|ఆసుపత్రి/i.test(raw)) category = "clinic";
 
   const radiusMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:km|kilometer|kilometre)/i);
   const radiusKm = radiusMatch

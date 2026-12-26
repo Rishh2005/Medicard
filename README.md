@@ -9,46 +9,39 @@ MediCard is a multilingual healthcare companion built for **Patients**, **Doctor
 ## What MediCard Offers
 
 - **Three Dedicated Experiences**
-  - **Patient Portal:** Calm, high-contrast light theme with larger text and easy-to-tap buttons. Save your basic health summary (blood group, allergies, medications, conditions, emergency contact), prepare for checkups, view appointments, and carry an offline emergency card.
+  - **Patient Portal:** Calm, high-contrast light theme with larger text and easy-to-tap buttons. Save your health summary (blood group, allergies, medications, conditions, emergency contact), track daily fitness streaks and analytics, view appointments, carry a QR Health Card, and access an offline emergency card.
   - **Doctor Desk:** Focused clinical workspace to view patient health summaries, manage appointments, review care notes, and translate conversations with patients.
   - **Hospital Center:** Operations view for verified hospitals with capacity info, facility invite codes for staff onboarding, and a live **Patients Directory** to view registered patient health details.
-- **Medical & Care Assistant**
-  - Powered by **Groq** fast medical-care language models (`llama-3.3-70b-versatile` for detailed explanations and `llama-3.1-8b-instant` for quick everyday questions), with calm plain-language replies and built-in read-aloud audio so older users can listen comfortably.
-  - Falls back smoothly to Gemini or built-in care guidance whenever a key is not configured.
-- **Voice Translation Across 22 Indian Languages + International**
-  - Speak naturally into your microphone and hear the translation aloud for a doctor, nurse, or pharmacy staff.
-  - Uses **Groq Whisper (`whisper-large-v3-turbo`)** for accurate multilingual speech-to-text plus medical-aware translation, with browser speech fallback when offline or unavailable.
-  - Supports **all 22 Scheduled Languages of India** (Hindi, Bengali, Telugu, Marathi, Tamil, Urdu, Gujarati, Kannada, Malayalam, Odia, Punjabi, Assamese, Maithili, Santali, Kashmiri, Nepali, Konkani, Sindhi, Dogri, Manipuri, Bodo, Sanskrit) plus English, Spanish, French, German, and Japanese.
+- **Medical & Care Assistant + Python Chatbot Backend**
+  - Powered by **Groq** (`openai/gpt-oss-120b` for detailed/clinical guidance, `openai/gpt-oss-20b` for quick replies, and `qwen/qwen3.8-27b` fallback), with optional **Gemini (`gemini-2.5-flash`)** fallback and built-in grounded care guidance.
+  - Includes a zero-dependency **Python 3.11 chatbot backend** in `/backend` (port `8090`, SQLite persistence) for RAG, deterministic automation, reminders, tickets, refunds, real OpenStreetMap hospital lookup, anti-hallucination guardrails, and prompt-injection blocking.
+- **Voice Understanding & Translation Across All 22 Indian Languages + 4 Global Languages**
+  - Uses **Groq Whisper (`whisper-large-v3-turbo` with `whisper-large-v3` fallback)** trained with multilingual Indian medical vocabulary, plus browser SpeechRecognition and smart regional Indic TTS voice fallbacks.
+  - Understands **all 22 Scheduled Languages of India**, English, Spanish, French, German, Japanese, and code-mixed speech (**Hinglish/Tanglish/Banglish**) for emergencies, reminders, hospital search, language switching, health reads, and inline translation.
+- **Real OpenStreetMap Hospital Lookup (Anti-Hallucination)**
+  - Hospital, clinic, and pharmacy searches query live **OpenStreetMap Nominatim + Overpass API** data instead of letting an LLM guess names, addresses, or phone numbers.
 - **Offline Emergency Card & Travel Aid**
   - Keep emergency numbers, dual time zones, show-to-doctor phrases, and your personal emergency card accessible even without internet access.
-- **Appointments & Care Network Map**
-  - Schedule visits, locate nearby hospitals and pharmacies on the map, and keep follow-up tasks organized in one place.
-
-## Privacy & Security
-
-- Patients only ever see their **own** health profile. Registered patient directories are strictly restricted to **verified hospitals and doctors**.
-- API keys are read strictly on the server via environment variables and are never exposed in the browser.
-- Offline support never caches private health records, login sessions, or API responses in the service worker.
 
 ## Configuration
 
-Set the following environment variables in your hosting platform (e.g., Netlify, Cloud Run, or local `frontend/.env.local`):
+Copy `.env.example` to your server environment (never commit real `.env` files or API keys):
 
-- `GROQ_API_KEY` — Required for the Groq Medical Assistant and Whisper Voice Translator.
-- `GEMINI_API_KEY` — Optional fallback AI provider.
-- `VITE_GOOGLE_MAPS_API_KEY` — Optional, enables interactive maps in Find Hospitals.
+- `GROQ_API_KEY` — Enables live Groq Whisper speech-to-text, medical chat, and translation across 27 languages.
+- `GEMINI_API_KEY` — Optional secondary LLM fallback.
+- `PYTHON_BACKEND_URL` — Defaults to `http://127.0.0.1:8090` for the Python chatbot backend.
+- `VITE_GOOGLE_MAPS_API_KEY` — Optional; OpenStreetMap hospital search works without it.
 
 To run locally:
 
 ```bash
+# Terminal 1: Python chatbot backend (stdlib only, no pip install needed)
+python3 backend/chatbot_server.py
+
+# Terminal 2: Next.js frontend
 cd frontend
 npm install
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-## Safety & Verification
-
-- Hospital accounts require a verification code or invite code issued by a verified facility.
-- Never commit `.env` files or API keys to version control.

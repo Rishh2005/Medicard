@@ -20,7 +20,14 @@ import {
   getLanguageMeta,
   type AppLanguage,
 } from "@/lib/i18n/languages";
+import {
+  pickBestVoice,
+  resolveEffectiveSpeakLang,
+  toRecognitionLocale,
+  toSpeechLocale,
+} from "@/lib/i18n/speech";
 import { useMediCard } from "./MediCardProvider";
+import { translateOffline } from "@/lib/offlineAssistant";
 
 interface VoiceResult {
   transcript?: string;
@@ -43,38 +50,17 @@ const QUICK_HEALTH_PHRASES = [
   "Can you write down my medicine dose clearly?",
 ];
 
-const SPEECH_LANG_MAP: Record<string, string> = {
-  en: "en-IN",
-  hi: "hi-IN",
-  bn: "bn-IN",
-  te: "te-IN",
-  mr: "mr-IN",
-  ta: "ta-IN",
-  ur: "ur-IN",
-  gu: "gu-IN",
-  kn: "kn-IN",
-  ml: "ml-IN",
-  or: "or-IN",
-  pa: "pa-IN",
-  as: "as-IN",
-  ne: "ne-NP",
-  es: "es-ES",
-  fr: "fr-FR",
-  de: "de-DE",
-  ja: "ja-JP",
-};
-
-function getSpeechLang(code: string): string {
-  return SPEECH_LANG_MAP[code] || code || "en-IN";
-}
+// Speech locale map and smart Indic voice selection moved to @/lib/i18n/speech
 
 interface SpeechRecognitionInstance {
   lang: string;
+  continuous?: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   start: () => void;
   stop: () => void;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  abort?: () => void;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
 }
@@ -98,13 +84,43 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
   const audioChunksRef = useRef<BlobPart[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const browserRecognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const whisperReadyRef = useRef<boolean>(false);
+
+  // Sync source language when user switches top-bar app language (while input is empty & idle)
+  useEffect(() => {
+    if (!preferredLanguage || isRecording || spokenText.trim()) return;
+    setSourceLang(preferredLanguage);
+    setTargetLang((prev) => (prev === preferredLanguage ? (preferredLanguage === "hi" ? "en" : "hi") : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preferredLanguage]);
 
   useEffect(() => {
-    return () => {
-      stopMediaStream();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    let active = true;
+    fetch("/api/ai/voice", { method: "GET", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { voiceReady?: boolean } | null) => {
+        if (active && data && typeof data.voiceReady === "boolean") {
+          whisperReadyRef.current = data.voiceReady;
+        }
+      })
+      .catch(() => {
+        if (active) whisperReadyRef.current = false;
+      });
+
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.getVoices();
+      const onVoices = () => window.speechSynthesis.getVoices();
+      window.speechSynthesis.addEventListener?.("voiceschanged", onVoices);
+      return () => {
+        active = false;
+        window.speechSynthesis.removeEventListener?.("voiceschanged", onVoices);
+        stopMediaStream();
         window.speechSynthesis.cancel();
-      }
+      };
+    }
+    return () => {
+      active = false;
+      stopMediaStream();
     };
   }, []);
 
@@ -138,30 +154,64 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       return;
     }
 
-    const recognition = new RecognitionCtor();
-    recognition.lang = getSpeechLang(sourceLang);
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onresult = (event) => {
-      const heard = event.results?.[0]?.[0]?.transcript?.trim() || "";
-      if (heard) {
-        setSpokenText(heard);
-        void translateText(heard, sourceLang, targetLang);
+    if (browserRecognitionRef.current) {
+      try {
+        browserRecognitionRef.current.abort?.();
+      } catch {
+        // ignore
       }
-    };
-    recognition.onerror = () => {
-      setIsRecording(false);
-      setNotice("Could not hear clearly. Please check microphone permission or type below.");
-    };
-    recognition.onend = () => {
-      setIsRecording(false);
-    };
+      browserRecognitionRef.current = null;
+    }
 
-    browserRecognitionRef.current = recognition;
-    setIsRecording(true);
-    setNotice("Listening… speak clearly, then pause.");
-    recognition.start();
+    try {
+      const recognition = new RecognitionCtor();
+      recognition.lang = toRecognitionLocale(sourceLang);
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      let latestText = "";
+
+      recognition.onresult = (event) => {
+        let finalBuf = "";
+        let interimBuf = "";
+        for (let i = 0; i < event.results.length; i += 1) {
+          const item = event.results[i];
+          const t = item?.[0]?.transcript || "";
+          if (item?.isFinal) finalBuf += `${t} `;
+          else interimBuf += t;
+        }
+        latestText = `${finalBuf} ${interimBuf}`.trim();
+        if (latestText) {
+          setSpokenText(latestText);
+        }
+      };
+      recognition.onerror = (event) => {
+        setIsRecording(false);
+        browserRecognitionRef.current = null;
+        if (event?.error === "aborted") return;
+        if (event?.error === "not-allowed" || event?.error === "service-not-allowed") {
+          setNotice("Microphone permission is blocked. Allow mic access in your browser bar and tap Speak again.");
+          return;
+        }
+        setNotice("Could not hear clearly. Please speak closer to the microphone or type below.");
+      };
+      recognition.onend = () => {
+        setIsRecording(false);
+        browserRecognitionRef.current = null;
+        if (latestText) {
+          setNotice("");
+          void translateText(latestText, sourceLang, targetLang);
+        }
+      };
+
+      browserRecognitionRef.current = recognition;
+      setIsRecording(true);
+      setNotice(`Listening in ${getLanguageMeta(sourceLang as AppLanguage).label}… speak clearly.`);
+      recognition.start();
+    } catch {
+      setIsRecording(false);
+      setNotice("Could not start microphone. Please allow mic permission or type below.");
+    }
   }
 
   async function toggleRecording() {
@@ -183,7 +233,14 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       return;
     }
 
-    // Prefer MediaRecorder -> Groq Whisper for high accuracy across Indian languages
+    const isOnlineNow = typeof navigator === "undefined" ? true : navigator.onLine;
+    // Start built-in SpeechRecognition synchronously inside the click gesture when server Whisper isn't active
+    if (!isOnlineNow || !whisperReadyRef.current) {
+      startBrowserSpeechFallback();
+      return;
+    }
+
+    // Prefer MediaRecorder -> Groq Whisper when server Whisper key is active
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -264,11 +321,8 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       const data = (await res.json()) as VoiceResult;
 
       if (data.fallback === "browser_speech") {
-        setNotice(
-          data.message ||
-            data.error ||
-            "Tap Speak again using your device microphone, or type your message below."
-        );
+        whisperReadyRef.current = false;
+        setNotice("Switched to built-in device speech. Tap Speak again to dictate directly.");
         return;
       }
 
@@ -314,11 +368,18 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       const data = (await res.json()) as VoiceResult;
 
       if (data.fallback === "local_phrasebook") {
+        const offline = translateOffline(cleanText, to as AppLanguage);
+        if (offline) {
+          setTranslatedText(offline.text);
+          setPhoneticNote(offline.phonetic);
+          setNotice("");
+          return;
+        }
         setTranslatedText(cleanText);
         setPhoneticNote("");
         setNotice(
           data.message ||
-            "Translation service is not active yet. Use the Emergency Phrasebook for instant offline cards."
+            "Common medical phrases translate offline immediately. Set GROQ_API_KEY on the server for full-sentence translation."
         );
         return;
       }
@@ -331,7 +392,14 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       setTranslatedText(data.translatedText || cleanText);
       setPhoneticNote(data.phoneticNote || "");
     } catch {
-      setNotice("You appear to be offline. Please use the Travel & Emergency offline phrases.");
+      const offline = translateOffline(cleanText, to as AppLanguage);
+      if (offline) {
+        setTranslatedText(offline.text);
+        setPhoneticNote(offline.phonetic);
+        setNotice("Translated using built-in offline medical phrasebook.");
+      } else {
+        setNotice("You appear to be offline. Try one of the quick health phrases below.");
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -343,9 +411,13 @@ export function VoiceTranslatorPanel({ compact = false }: { compact?: boolean })
       return;
     }
     window.speechSynthesis.cancel();
+    window.speechSynthesis.resume();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = getSpeechLang(langCode);
-    utterance.rate = 0.88; // Slightly slower & clearer for older adults
+    const effectiveLang = resolveEffectiveSpeakLang(langCode, text);
+    utterance.lang = toSpeechLocale(effectiveLang);
+    const voice = pickBestVoice(effectiveLang, text);
+    if (voice) utterance.voice = voice;
+    utterance.rate = 0.9; // Slightly slower & clearer for older adults
     utterance.onstart = () => setIsSpeaking(true);
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => setIsSpeaking(false);

@@ -262,7 +262,7 @@ export async function groqTranscribeAudio(options: {
     form.append("temperature", "0");
     form.append(
       "prompt",
-      "Medical conversation, symptoms, medicines, allergies, emergency help, doctor visit."
+      "MediCard medical voice: hospital, doctor, ambulance, chest pain, fever, BP, blood group, allergy, medicine, QR card, अस्पताल, डॉक्टर, सीने में दर्द, बुखार, दवा, एम्बुलेंस, ब्लड ग्रुप, एलर्जी, হাসপাতাল, மருத்துவர், ஆஸ்பத்திரி, ఆసుపత్రి, डॉक्टरांची, દવાખાનું."
     );
 
     if (normalizedLang && normalizedLang !== "auto" && WHISPER_LANG_CODES.has(normalizedLang)) {

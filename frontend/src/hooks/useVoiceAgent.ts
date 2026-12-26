@@ -4,8 +4,17 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMediCard } from "@/components/MediCardProvider";
 import type { AppLanguage } from "@/lib/i18n/languages";
+import {
+  pickBestVoice,
+  resolveEffectiveSpeakLang,
+  splitSpeechChunks,
+  toRecognitionLocale,
+  toSpeechLocale,
+} from "@/lib/i18n/speech";
 import { runLocalVoiceBrain } from "@/lib/offlineAssistant";
 import type { AgentAction } from "@/lib/server/voiceAgent";
+
+export { toSpeechLocale };
 
 export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
 
@@ -34,80 +43,7 @@ interface SpeechRecognitionInstance {
   onend: (() => void) | null;
 }
 
-const SPEECH_LANG_MAP: Record<string, string> = {
-  en: "en-IN",
-  hi: "hi-IN",
-  bn: "bn-IN",
-  te: "te-IN",
-  mr: "mr-IN",
-  ta: "ta-IN",
-  ur: "ur-IN",
-  gu: "gu-IN",
-  kn: "kn-IN",
-  ml: "ml-IN",
-  or: "or-IN",
-  pa: "pa-IN",
-  as: "as-IN",
-  ne: "ne-NP",
-  es: "es-ES",
-  fr: "fr-FR",
-  de: "de-DE",
-  ja: "ja-JP",
-};
-
-export function toSpeechLocale(code?: string): string {
-  if (!code) return "en-IN";
-  return SPEECH_LANG_MAP[code.toLowerCase()] || `${code}-IN`;
-}
-
-function pickBestVoice(langCode: string): SpeechSynthesisVoice | null {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  const target = toSpeechLocale(langCode).toLowerCase();
-  const base = target.split("-")[0];
-  return (
-    voices.find((v) => v.lang.toLowerCase() === target) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith(base)) ||
-    voices.find((v) => v.lang.toLowerCase().includes("en-in")) ||
-    voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
-    null
-  );
-}
-
-function splitSpeechChunks(text: string): string[] {
-  const cleaned = text.replace(/\*\*/g, "").replace(/[•#`_]/g, " ").replace(/\s+/g, " ").trim();
-  if (!cleaned) return [];
-  const sentences = cleaned.match(/[^.!?।؟\n]+[.!?।؟]?/g) || [cleaned];
-  const chunks: string[] = [];
-  let buf = "";
-  for (const s of sentences) {
-    const trimmed = s.trim();
-    if (!trimmed) continue;
-    if ((buf ? `${buf} ${trimmed}` : trimmed).length <= 175) {
-      buf = buf ? `${buf} ${trimmed}` : trimmed;
-    } else {
-      if (buf) chunks.push(buf);
-      if (trimmed.length <= 175) {
-        buf = trimmed;
-      } else {
-        const words = trimmed.split(" ");
-        let piece = "";
-        for (const w of words) {
-          if ((piece ? `${piece} ${w}` : w).length <= 175) {
-            piece = piece ? `${piece} ${w}` : w;
-          } else {
-            if (piece) chunks.push(piece);
-            piece = w;
-          }
-        }
-        buf = piece;
-      }
-    }
-  }
-  if (buf) chunks.push(buf);
-  return chunks.slice(0, 6);
-}
+// Speech locale map, voice fallback chains, and chunking moved to @/lib/i18n/speech
 
 function pickSupportedAudioMime(): { mimeType?: string; ext: string } {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -178,6 +114,25 @@ export function useVoiceAgent() {
   const speechWatchdogRef = useRef<number | null>(null);
   const speechResumeIntervalRef = useRef<number | null>(null);
   const speechSessionRef = useRef(0);
+  const whisperReadyRef = useRef<boolean>(false);
+
+  // Check once on mount whether server Whisper transcription is active (so mic tap stays synchronous!)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/ai/voice", { method: "GET", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { voiceReady?: boolean } | null) => {
+        if (active && data && typeof data.voiceReady === "boolean") {
+          whisperReadyRef.current = data.voiceReady;
+        }
+      })
+      .catch(() => {
+        if (active) whisperReadyRef.current = false;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     liveCallRef.current = liveCallActive;
@@ -393,16 +348,17 @@ export function useVoiceAgent() {
       window.speechSynthesis.cancel();
       window.speechSynthesis.resume();
 
-      const chunks = splitSpeechChunks(text);
+      const cleanedForSpeech = text.replace(/\*\*/g, "").replace(/[•#`_]/g, " ").trim();
+      const chunks = splitSpeechChunks(cleanedForSpeech, 175).slice(0, 6);
       if (chunks.length === 0) {
         setVoiceState("idle");
         onFinished?.();
         return;
       }
 
-      const chosenLang = langCode || preferredLanguage;
+      const chosenLang = resolveEffectiveSpeakLang(langCode || preferredLanguage, cleanedForSpeech);
       const locale = toSpeechLocale(chosenLang);
-      const voice = pickBestVoice(chosenLang);
+      const voice = pickBestVoice(chosenLang, cleanedForSpeech);
 
       if (msgId) setSpeakingMsgId(msgId);
       setVoiceState("speaking");
@@ -520,33 +476,71 @@ export function useVoiceAgent() {
             method: "POST",
             headers,
             body: JSON.stringify({
-              actionType: "create_ticket",
-              payload: {
-                subject: action.subject,
-                description: action.description,
-                category: "general",
-                priority: "medium",
-              },
+              action: "create_ticket",
+              subject: action.subject,
+              description: action.description,
+              category: "general",
+              priority: "medium",
             }),
           });
-          if (!res.ok) throw new Error("Could not send request.");
+          if (!res.ok) {
+            const errData = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(errData?.error || "Could not send request. Please sign in and try again.");
+          }
           showToast("Help request sent!");
         } else if (action.type === "create_refund") {
           const res = await fetch("/api/ai/actions", {
             method: "POST",
             headers,
             body: JSON.stringify({
-              actionType: "create_refund",
-              payload: {
-                referenceId: action.referenceId,
-                amount: action.amount,
-                currency: action.currency,
-                reason: action.reason,
-              },
+              action: "create_refund",
+              referenceId: action.referenceId,
+              amount: action.amount,
+              currency: action.currency,
+              reason: action.reason,
             }),
           });
-          if (!res.ok) throw new Error("Could not submit refund.");
+          if (!res.ok) {
+            const errData = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(errData?.error || "Could not submit refund. Please sign in and try again.");
+          }
           showToast(`Refund requested (${action.currency} ${action.amount})`);
+        } else if (action.type === "create_reminder") {
+          let savedServer = false;
+          if (token && navigator.onLine) {
+            try {
+              const res = await fetch("/api/ai/actions", {
+                method: "POST",
+                headers,
+                body: JSON.stringify({
+                  action: "create_reminder",
+                  title: action.title,
+                  dueText: action.dueText,
+                  kind: action.kind,
+                }),
+              });
+              savedServer = res.ok;
+            } catch {
+              savedServer = false;
+            }
+          }
+          try {
+            const prevRaw = window.localStorage.getItem("medicard:reminders");
+            const prev = prevRaw ? (JSON.parse(prevRaw) as Array<Record<string, unknown>>) : [];
+            prev.unshift({
+              id: `REM-${Date.now().toString(36).toUpperCase()}`,
+              title: action.title,
+              dueText: action.dueText,
+              kind: action.kind,
+              completed: false,
+              synced: savedServer,
+              createdAt: new Date().toISOString(),
+            });
+            window.localStorage.setItem("medicard:reminders", JSON.stringify(prev.slice(0, 50)));
+          } catch {
+            // ignore storage quota errors
+          }
+          showToast(`Reminder saved: ${action.title}`);
         } else if (action.type === "navigate") {
           router.push(action.path);
           showToast(action.label);
@@ -655,7 +649,7 @@ export function useVoiceAgent() {
         if (
           typeof navigator !== "undefined" &&
           navigator.geolocation &&
-          /\b(hospitals?|clinics?|pharmac(?:y|ies)|near\s*me|nearby|closest)\b/i.test(text)
+          /(?:\b(?:hospitals?|clinics?|pharmac(?:y|ies)|near\s*me|nearby|closest|aspatal|dawakhana|mere\s+paas)\b|अस्पताल|हॉस्पिटल|दवाखाना|হাসপাতাল|மருத்துவமனை|ఆసుపత్రి|रुग्णालय|હોસ્પિટલ|ಆಸ್ಪತ್ರೆ|ആശുപത്രി|ਹਸਪਤਾਲ|ہسپتال)/i.test(text)
         ) {
           try {
             const perm = navigator.permissions
@@ -764,7 +758,7 @@ export function useVoiceAgent() {
 
       try {
         const rec = new RecognitionCtor();
-        rec.lang = toSpeechLocale(preferredLanguage);
+        rec.lang = toRecognitionLocale(preferredLanguage);
         rec.continuous = true;
         rec.interimResults = true;
         rec.maxAlternatives = 1;
@@ -1148,19 +1142,22 @@ export function useVoiceAgent() {
         Boolean(navigator.mediaDevices?.getUserMedia) &&
         typeof MediaRecorder !== "undefined";
 
-      // Online: MediaRecorder + calibrated Web Audio VAD -> Groq Whisper works cleanly in Chrome, Safari, Firefox, Mobile & iframes
-      if (isOnlineNow && canRecord) {
+      // Only record & upload to Whisper when server Whisper key is actually active!
+      if (isOnlineNow && whisperReadyRef.current && canRecord) {
         startMediaRecorderListening(onDictated);
         return;
       }
 
-      // Offline or fallback: browser SpeechRecognition
-      if (!startBrowserRecognition(onDictated)) {
-        if (canRecord) {
-          startMediaRecorderListening(onDictated);
-        } else {
-          setStatusNote("Voice input is unavailable in this browser. You can type below.");
-        }
+      // Built-in browser SpeechRecognition runs immediately inside the user's tap gesture
+      if (startBrowserRecognition(onDictated)) {
+        return;
+      }
+
+      // Final fallback if SpeechRecognition is missing (e.g., Firefox)
+      if (isOnlineNow && canRecord) {
+        startMediaRecorderListening(onDictated);
+      } else {
+        setStatusNote("Voice input is unavailable in this browser. Please type below.");
       }
     },
     [clearTimers, ensureAudioContextRunning, startBrowserRecognition, startMediaRecorderListening, stopSpeaking]

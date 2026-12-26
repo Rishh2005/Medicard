@@ -47,21 +47,36 @@ export async function POST(request: NextRequest) {
       : "patient";
 
   try {
+    const verifyApiKey =
+      (process.env.FIREBASE_WEB_API_KEY || "").trim() || firebaseConfig.apiKey;
+    const reqOrigin = request.headers.get("origin") || "";
+    const safeReferer = reqOrigin.startsWith("https://") || reqOrigin.startsWith("http://localhost")
+      ? reqOrigin
+      : `https://${firebaseConfig.authDomain}`;
+
     const verifyRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(verifyApiKey)}`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Referer: safeReferer,
+        },
         body: JSON.stringify({ idToken }),
         cache: "no-store",
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(7000),
       }
     );
 
     if (!verifyRes.ok) {
       return NextResponse.json(
-        { error: "invalid_firebase_token" },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
+        {
+          error:
+            verifyRes.status === 403
+              ? "firebase_key_restricted"
+              : "invalid_firebase_token",
+        },
+        { status: verifyRes.status === 403 ? 502 : 401, headers: { "Cache-Control": "no-store" } }
       );
     }
 

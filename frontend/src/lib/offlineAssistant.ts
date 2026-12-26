@@ -3,7 +3,12 @@ import {
   type AppLanguage,
   getLanguageMeta,
 } from "@/lib/i18n/languages";
-import type { AgentAction, AgentPortal, HealthSnapshotInput } from "@/lib/server/voiceAgent";
+import {
+  type AgentAction,
+  type AgentPortal,
+  type HealthSnapshotInput,
+  lookupOfflinePhrase,
+} from "@/lib/server/voiceAgent";
 
 const OFFLINE_PHRASES: Array<{
   keys: string[];
@@ -125,7 +130,7 @@ export function translateOffline(
       if (hit) return hit;
     }
   }
-  return null;
+  return lookupOfflinePhrase(text, targetLang);
 }
 
 const LANG_ALIASES: Record<string, AppLanguage> = {};
@@ -133,25 +138,32 @@ for (const lang of ALL_LANGUAGES) {
   if (lang.label.length > 2) LANG_ALIASES[lang.label.toLowerCase()] = lang.code;
   LANG_ALIASES[lang.nativeLabel.toLowerCase()] = lang.code;
 }
-LANG_ALIASES["hindi"] = "hi";
-LANG_ALIASES["bengali"] = "bn";
-LANG_ALIASES["bangla"] = "bn";
-LANG_ALIASES["marathi"] = "mr";
-LANG_ALIASES["tamil"] = "ta";
-LANG_ALIASES["telugu"] = "te";
-LANG_ALIASES["gujarati"] = "gu";
-LANG_ALIASES["kannada"] = "kn";
-LANG_ALIASES["malayalam"] = "ml";
-LANG_ALIASES["punjabi"] = "pa";
-LANG_ALIASES["urdu"] = "ur";
-LANG_ALIASES["odia"] = "or";
-LANG_ALIASES["oriya"] = "or";
-LANG_ALIASES["assamese"] = "as";
-LANG_ALIASES["english"] = "en";
-LANG_ALIASES["spanish"] = "es";
-LANG_ALIASES["french"] = "fr";
-LANG_ALIASES["german"] = "de";
-LANG_ALIASES["japanese"] = "ja";
+Object.assign(LANG_ALIASES, {
+  hindi: "hi", "हिंदी": "hi", "हिन्दी": "hi", hinglish: "hi",
+  bengali: "bn", bangla: "bn", "বাংলা": "bn",
+  marathi: "mr", "मराठी": "mr",
+  tamil: "ta", "தமிழ்": "ta",
+  telugu: "te", "తెలుగు": "te",
+  gujarati: "gu", "ગુજરાતી": "gu",
+  kannada: "kn", "ಕನ್ನಡ": "kn",
+  malayalam: "ml", "മലയാളം": "ml",
+  punjabi: "pa", "ਪੰਜਾਬੀ": "pa",
+  urdu: "ur", "اردو": "ur",
+  odia: "or", oriya: "or", "ଓଡ଼ିଆ": "or",
+  assamese: "as", "অসমীয়া": "as",
+  maithili: "mai", "मैथिली": "mai",
+  santali: "sat", "संताली": "sat",
+  kashmiri: "ks", "کٲشُر": "ks",
+  nepali: "ne", "नेपाली": "ne",
+  konkani: "kok", "कोंकणी": "kok",
+  sindhi: "sd", "سنڌي": "sd",
+  dogri: "doi", "डोगरी": "doi",
+  manipuri: "mni", meitei: "mni", "মৈতৈলোন্": "mni",
+  bodo: "brx", "बड़ो": "brx",
+  sanskrit: "sa", "संस्कृत": "sa",
+  english: "en", angrezi: "en",
+  spanish: "es", french: "fr", german: "de", japanese: "ja",
+});
 
 function findLanguage(text: string): AppLanguage | null {
   const lower = text.toLowerCase();
@@ -186,18 +198,40 @@ export function runLocalVoiceBrain(input: {
   const raw = input.message.trim();
   const lower = raw.toLowerCase();
 
-  // Emergency priority (instant, zero latency!)
+  // Emergency priority (instant, zero latency — English + Hinglish + Indic scripts!)
   if (
-    /\b(chest pain|heart attack|can'?t breathe|cannot breathe|difficulty breathing|stroke|heavy bleeding|severe bleeding|unconscious|call 112|call 108|ambulance)\b/i.test(
-      lower
+    /(?:\b(?:chest pain|heart attack|can'?t breathe|cannot breathe|difficulty breathing|stroke|heavy bleeding|severe bleeding|unconscious|call 112|call 108|ambulance|seene mein dard|chhati mein dard|saans nahi aa rahi|dil ka daura|behosh|ambulance bulao|buke byatha|nenju vali|chaati noppi|chhatit dukhat)\b|सीने में दर्द|छाती में दर्द|सांस नहीं आ रही|एम्बुलेंस|बेहोश|বুকে ব্যথা|நெஞ்சு வலி|ఛాతీ నొప్పి|छातीत दुखत|છાતીમાં દુખાવો|ಎದೆ ನೋವು|നെഞ്ചുവേദന|ਛਾਤੀ ਵਿੱਚ ਦਰਦ|سینے میں درد)/i.test(
+      raw
     )
   ) {
+    const isDeva = /[\u0900-\u097F]/.test(raw) || /\b(seene mein|chhati mein|saans nahi|dil ka daura|behosh|ambulance bulao)\b/i.test(lower);
+    const isTa = /[\u0B80-\u0BFF]/.test(raw);
+    const isBn = /[\u0980-\u09FF]/.test(raw);
+    const isTe = /[\u0C00-\u0C7F]/.test(raw);
+    const reply = isDeva
+      ? "आपात स्थिति में कृपया तुरंत **112** या **108** पर कॉल करें। शांत होकर बैठ जाएं और पास के किसी व्यक्ति को साथ रखें।"
+      : isTa
+      ? "அவசரநிலையில் உடனடியாக **112** அல்லது **108** எண்ணிற்கு அழைக்கவும்."
+      : isBn
+      ? "জরুরি অবস্থায় অনুগ্রহ করে অবিলম্বে **112** বা **108**-এ কল করুন।"
+      : isTe
+      ? "అత్యవసర పరిస్థితిలో వెంటనే **112** లేదా **108**కు కాల్ చేయండి."
+      : "Emergency help: Please call **112** or **108** right away. Sit down calmly and ask someone nearby to stay with you.";
+    const spoken = isDeva
+      ? "आपात स्थिति में कृपया तुरंत 112 या 108 पर कॉल करें।"
+      : isTa
+      ? "அவசரநிலையில் உடனடியாக 112 அல்லது 108 எண்ணிற்கு அழைக்கவும்."
+      : isBn
+      ? "জরুরি অবস্থায় অনুগ্রহ করে অবিলম্বে 112 বা 108-এ কল করুন।"
+      : isTe
+      ? "అత్యవసర పరిస్థితిలో వెంటనే 112 లేదా 108కు కాల్ చేయండి."
+      : "If this is an emergency, please call 112 or 108 right away. I opened your emergency call button.";
+    const speakLang = isDeva ? "hi" : isTa ? "ta" : isBn ? "bn" : isTe ? "te" : "en";
     return {
       matched: true,
-      reply:
-        "Emergency help: Please call **112** or **108** right away. Sit down calmly and ask someone nearby to stay with you.",
-      spokenReply:
-        "If this is an emergency, please call 112 or 108 right away. I opened your emergency call button.",
+      reply,
+      spokenReply: spoken,
+      speakLang,
       actions: [
         { type: "call_emergency", number: "112", requiresConfirm: true, label: "Call Emergency 112" },
         { type: "navigate", path: "/health-card", label: "Open QR Health Card" },
@@ -212,6 +246,45 @@ export function runLocalVoiceBrain(input: {
       reply: "Tap **Confirm** below to sign out safely.",
       spokenReply: "Tap confirm to sign out.",
       actions: [{ type: "sign_out", requiresConfirm: true, label: "Sign Out" }],
+    };
+  }
+
+  // Medicine / appointment reminders (instant!)
+  const remMatch = raw.match(
+    /\b(?:remind me to|set a reminder (?:to|for)|create a reminder (?:to|for)|add reminder (?:to|for))\s+(.+)$/i
+  );
+  if (remMatch) {
+    const body = remMatch[1].trim().replace(/[.]+$/, "");
+    let dueText = "Today";
+    let title = body;
+    const timeMatch = body.match(
+      /\b(?:at|by|on|tomorrow(?:\s+at)?)\s+([0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?|morning|afternoon|evening|night|tomorrow(?:\s+[a-z]+)?)\b/i
+    );
+    if (timeMatch && typeof timeMatch.index === "number") {
+      dueText = timeMatch[0].trim();
+      title = body.slice(0, timeMatch.index).trim().replace(/[,.]+$/, "") || body;
+    }
+    title = title.slice(0, 140);
+    const kind: "medicine" | "appointment" | "water" | "general" =
+      /\b(doctor|visit|appointment|checkup|clinic|hospital)\b/i.test(title)
+        ? "appointment"
+        : /\b(water|hydrat|drink)\b/i.test(title)
+        ? "water"
+        : "medicine";
+    return {
+      matched: true,
+      reply: `I prepared a **${kind} reminder**: **"${title}"** (${dueText}). Tap **Confirm** below to save it.`,
+      spokenReply: `Tap confirm to save your reminder for ${title}, ${dueText}.`,
+      actions: [
+        {
+          type: "create_reminder",
+          title,
+          dueText,
+          kind,
+          requiresConfirm: true,
+          label: `Save Reminder: ${title}`,
+        },
+      ],
     };
   }
 
@@ -271,18 +344,21 @@ export function runLocalVoiceBrain(input: {
     };
   }
 
-  // Language switch (instant!)
+  // Language switch (instant — English + Hinglish + Indic scripts!)
   if (
-    /\b(switch|change|set|use)\b.*\b(language|to|in)\b/i.test(lower) &&
+    (/\b(switch|change|set|use)\b.*\b(language|to|in)\b/i.test(lower) ||
+      /\b(mein|me|la|lo|te)\s+(bolo|bol|baat|batao|badlo|pesu|maatlaadu|change|karo)\b/i.test(lower) ||
+      /(में बदल|में बोल|भाषा बदल|தமிழுக்கு மாற்று|తెలుగులో మార్చు|বাংলায় বদলাও)/.test(raw)) &&
     !lower.includes("translate")
   ) {
-    const matchedLang = findLanguage(lower);
+    const matchedLang = findLanguage(raw);
     if (matchedLang) {
       const meta = getLanguageMeta(matchedLang);
       return {
         matched: true,
         reply: `Language switched to **${meta.label} (${meta.nativeLabel})**.`,
         spokenReply: `Done. Switched to ${meta.label}.`,
+        speakLang: "en",
         actions: [
           {
             type: "set_language",
@@ -294,8 +370,12 @@ export function runLocalVoiceBrain(input: {
     }
   }
 
-  // Hospital / clinic / pharmacy search: online queries go to real OpenStreetMap lookup on server; offline opens map cleanly
-  if (/\b(hospitals?|clinics?|pharmac(?:y|ies)|medical cent(?:er|re)s?)\b/i.test(lower)) {
+  // Hospital / clinic / pharmacy search (English + Hinglish + Indic scripts): online queries go to real OSM lookup; offline opens map cleanly
+  if (
+    /(?:\b(?:hospitals?|clinics?|pharmac(?:y|ies)|medical cent(?:er|re)s?|aspatal|dawakhana)\b|अस्पताल|हॉस्पिटल|दवाखाना|क्लीनिक|হাসপাতাল|மருத்துவமனை|ఆసుపత్రి|रुग्णालय|હોસ્પિટલ|ಆಸ್ಪತ್ರೆ|ആശുപത്രി|ਹਸਪਤਾਲ|ہسپتال)/i.test(
+      raw
+    )
+  ) {
     const isMapNavOnly = /\b(open|go to|show|launch)\s+(?:the\s+)?(?:care network|hospital map|clinic map|map)\b/i.test(lower);
     if (isMapNavOnly) {
       return {

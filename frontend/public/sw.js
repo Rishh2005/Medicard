@@ -1,4 +1,4 @@
-const CACHE_VERSION = "medicard-offline-v1";
+const CACHE_VERSION = "medicard-offline-v2";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGES_CACHE = `${CACHE_VERSION}-pages`;
 const FONTS_CACHE = `${CACHE_VERSION}-fonts`;

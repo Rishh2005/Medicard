@@ -5,6 +5,8 @@ import {
   groqTranslateMedicalText,
   isGroqConfigured,
 } from "@/lib/server/groq";
+import { callPythonFormData, callPythonJson } from "@/lib/server/pythonBridge";
+import { lookupOfflinePhrase } from "@/lib/server/voiceAgent";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +49,7 @@ export async function POST(request: NextRequest) {
           fallback: "browser_speech",
           configured: false,
           message:
-            "Voice recognition is running in built-in browser mode. You can speak or type directly below.",
+            "Voice recognition is running in built-in browser mode. Speak directly into your microphone.",
         },
         { status: 200, headers: { "Cache-Control": "no-store" } }
       );
@@ -55,6 +57,13 @@ export async function POST(request: NextRequest) {
 
     try {
       const formData = await request.formData();
+      const pyVoice = await callPythonFormData<Record<string, unknown>>("/api/voice", formData, 15000);
+      if (pyVoice && pyVoice.status === 200 && pyVoice.data?.transcript) {
+        return NextResponse.json(pyVoice.data, {
+          status: 200,
+          headers: { "Cache-Control": "no-store" },
+        });
+      }
       const audio = formData.get("audio");
       const sourceLang = String(formData.get("sourceLang") || "auto").slice(0, 12);
       const targetLang = String(formData.get("targetLang") || "en").slice(0, 12);
@@ -168,14 +177,39 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const pyTr = await callPythonJson<Record<string, unknown>>("/api/voice", {
+      method: "POST",
+      body: { text, sourceLang, targetLang },
+      timeoutMs: 6000,
+    });
+    if (pyTr && pyTr.status === 200 && typeof pyTr.data?.translatedText === "string") {
+      return NextResponse.json(pyTr.data, {
+        status: 200,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
     if (!isGroqConfigured()) {
+      const offline = lookupOfflinePhrase(text, targetLang);
+      if (offline) {
+        return NextResponse.json(
+          {
+            translatedText: offline.text,
+            phoneticNote: offline.phonetic,
+            sourceLanguage: sourceLang,
+            targetLanguage: targetLang,
+            provider: "offline_phrasebook",
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } }
+        );
+      }
       return NextResponse.json(
         {
           fallback: "local_phrasebook",
           configured: false,
           translatedText: "",
           message:
-            "Live voice translation will activate as soon as the translation service is enabled. You can use the built-in emergency phrasebook anytime.",
+            "Built-in offline phrasebook handles common medical phrases immediately. Set GROQ_API_KEY on the server for full-sentence translation.",
         },
         { status: 200, headers: { "Cache-Control": "no-store" } }
       );
@@ -211,10 +245,22 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET() {
+  const py = await callPythonJson<Record<string, unknown>>("/api/voice", {
+    method: "GET",
+    timeoutMs: 1500,
+  });
+  if (py && py.status === 200) {
+    return NextResponse.json(
+      { ...py.data, backend: "python" },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   return NextResponse.json(
     {
       voiceReady: isGroqConfigured(),
+      engine: isGroqConfigured() ? "groq_whisper" : "browser_speech",
       supportedLanguages: 27,
+      backend: "nextjs",
     },
     { status: 200, headers: { "Cache-Control": "no-store" } }
   );

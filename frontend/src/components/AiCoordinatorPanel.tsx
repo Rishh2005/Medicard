@@ -10,7 +10,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Wrench,
   Zap,
 } from "lucide-react";
@@ -350,7 +349,7 @@ export function AiCoordinatorPanel({
       <div className="ai-chat-feed ai-chat-feed-tall">
         {turns.length === 0 ? (
           <div className="empty-state-box">
-            <Sparkles size={20} />
+            <Bot size={20} />
             <p>
               Ask a health question, request a billing refund or help request, or check your upcoming visits.
             </p>

@@ -274,6 +274,7 @@ function OsmInteractiveMap({
             src={t.url}
             alt=""
             draggable={false}
+            referrerPolicy="no-referrer"
             style={{ left: t.left, top: t.top, width: TILE_SIZE, height: TILE_SIZE }}
             onError={(ev) => {
               const img = ev.currentTarget;
@@ -435,11 +436,19 @@ function OsmInteractiveMap({
             )}
             <a
               className="secondary-button"
+              href={`https://www.google.com/maps/dir/?api=1&origin=${referenceCenter?.lat ?? center.lat},${referenceCenter?.lng ?? center.lng}&destination=${selected.location.lat},${selected.location.lng}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLink size={12} /> Google Maps
+            </a>
+            <a
+              className="secondary-button"
               href={`https://www.openstreetmap.org/directions?from=${referenceCenter?.lat ?? center.lat},${referenceCenter?.lng ?? center.lng}&to=${selected.location.lat},${selected.location.lng}`}
               target="_blank"
               rel="noopener noreferrer"
             >
-              <ExternalLink size={12} /> Maps
+              <ExternalLink size={12} /> OSM
             </a>
           </div>
         </div>

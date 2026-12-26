@@ -15,13 +15,13 @@ import {
   Footprints,
   HeartPulse,
   MapPin,
+  Mic,
   Moon,
   PhoneCall,
   Pill,
   Plus,
   QrCode,
   ShieldAlert,
-  Sparkles,
   Stethoscope,
   Trash2,
   Trophy,
@@ -451,7 +451,7 @@ export default function OverviewPage() {
         <div className="patient-action-grid">
           <Link href="/assistant" className="patient-action-tile accent">
             <div className="patient-tile-icon">
-              <Sparkles size={24} />
+              <Mic size={24} />
             </div>
             <div>
               <h3>Voice &amp; Assistant</h3>
@@ -838,7 +838,7 @@ export default function OverviewPage() {
           <div className="metric-top">
             <span className="metric-label">Patient Communication</span>
             <div className="icon-tile">
-              <Sparkles size={18} />
+              <Mic size={18} />
             </div>
           </div>
           <div className="metric-value">22 Languages</div>

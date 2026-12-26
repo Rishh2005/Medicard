@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export interface AuthUserAccount {
@@ -40,13 +41,20 @@ interface PersistedDevKeys {
 }
 
 export function getDataDir(): string {
-  const dir = path.join(process.cwd(), ".medicard-data");
-  try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  } catch {
-    // Fallback if filesystem is read-only
+  const candidates = [
+    path.join(process.cwd(), ".medicard-data"),
+    path.join(os.tmpdir(), ".medicard-data"),
+  ];
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.accessSync(dir, fs.constants.W_OK);
+      return dir;
+    } catch {
+      // Try next writable location
+    }
   }
-  return dir;
+  return candidates[1];
 }
 
 function loadOrCreateDevKeys(): PersistedDevKeys {

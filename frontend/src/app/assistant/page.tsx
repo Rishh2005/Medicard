@@ -11,7 +11,6 @@ import {
   PhoneOff,
   RotateCcw,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -91,7 +90,7 @@ export default function UnifiedVoiceAssistantPage() {
       {/* Top minimal ChatGPT-style bar */}
       <header className="gpt-topbar">
         <div className="gpt-title-wrap">
-          <Sparkles size={19} className="gpt-accent-icon" />
+          <Mic size={19} className="gpt-accent-icon" />
           <div>
             <h1>MediCard Voice &amp; Assistant</h1>
             <p>Ask anything, translate 22 Indian languages, or tell me to do it for you</p>
@@ -281,7 +280,8 @@ export default function UnifiedVoiceAssistantPage() {
                           action.type === "sign_out" ||
                           action.type === "update_health" ||
                           action.type === "create_ticket" ||
-                          action.type === "create_refund"
+                          action.type === "create_refund" ||
+                          action.type === "create_reminder"
                         ) {
                           return (
                             <button
@@ -404,9 +404,25 @@ export default function UnifiedVoiceAssistantPage() {
             <Send size={18} />
           </button>
         </form>
-        <p className="gpt-disclaimer">
-          MediCard helps with care guidance, translation, and tasks—always call <b>112</b> or <b>108</b> for urgent emergencies.
-        </p>
+        <div className="gpt-disclaimer-row">
+          <p className="gpt-disclaimer">
+            MediCard helps with care guidance, translation, and tasks—always call <b>112</b> or <b>108</b> for urgent emergencies.
+          </p>
+          <a
+            href="https://groq.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="groq-attribution-link"
+            aria-label="Powered by Groq for fast inference."
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://console.groq.com/powered-by-groq-dark.svg"
+              alt="Powered by Groq for fast inference."
+              className="groq-attribution-img-sm"
+            />
+          </a>
+        </div>
       </div>
 
       {/* Live Talking Full Overlay inside /assistant */}
@@ -450,7 +466,7 @@ export default function UnifiedVoiceAssistantPage() {
               ) : agent.voiceState === "speaking" ? (
                 <Volume2 size={42} />
               ) : (
-                <Sparkles size={42} />
+                <Mic size={42} />
               )}
             </button>
 

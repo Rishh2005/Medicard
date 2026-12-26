@@ -30,6 +30,11 @@ import {
   isValidGoogleId,
   readSpreadsheetSummary,
 } from "@/lib/server/workspace";
+import { sanitizeMedicalOutput } from "@/lib/server/antiHallucination";
+import {
+  findNearbyCareFacilities,
+  parseHospitalSearchIntent,
+} from "@/lib/server/careNetworkLookup";
 
 export const dynamic = "force-dynamic";
 
@@ -690,6 +695,86 @@ export async function POST(request: NextRequest) {
 
   const userPrompt = `${safeMessage}${ragBlock}${contextHint}${languageDirective}`;
 
+  // Anti-hallucination gate: intercept hospital/clinic/pharmacy queries with real OpenStreetMap lookup!
+  const hospIntent = parseHospitalSearchIntent(safeMessage);
+  if (hospIntent.isHospitalQuery) {
+    const locQ = hospIntent.locationQuery;
+    const rawCoords = ctxObj.userCoords as { lat?: number; lng?: number } | undefined;
+    const hasCoords =
+      rawCoords &&
+      typeof rawCoords.lat === "number" &&
+      typeof rawCoords.lng === "number" &&
+      Number.isFinite(rawCoords.lat) &&
+      Number.isFinite(rawCoords.lng);
+
+    if (!locQ && !hasCoords) {
+      const latencyMs = Number((performance.now() - requestStart).toFixed(1));
+      return NextResponse.json(
+        {
+          reply:
+            "To guarantee accurate, verified listings, I never invent hospital names, addresses, or phone numbers. Please open **Find Hospitals** (/care-network) and enter your city, area, or pincode—or tap **GPS**—to see real nearby hospitals on the map.",
+          traceId,
+          provider: "openstreetmap_locator",
+          cacheHit: false,
+          router: { tier: "easy", model: "OpenStreetMap Locator", reason: "Prevented unverified hospital hallucination." },
+          guardrails: { verdict: "pass", piiRedactedCount: piiResult.count, piiTypes: piiResult.types, competitorFiltered: false },
+          ragSources: [],
+          toolsUsed: [{ name: "openstreetmap_locator", status: "ok", latencyMs }],
+          pendingActions: [],
+          workspaceAuthExpired: false,
+          latencyMs,
+        },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const lookup = await findNearbyCareFacilities({
+      query: locQ || undefined,
+      lat: hasCoords ? rawCoords!.lat : undefined,
+      lng: hasCoords ? rawCoords!.lng : undefined,
+      category: hospIntent.category,
+      radiusKm: hospIntent.radiusKm,
+      limit: 6,
+    });
+    const noun =
+      hospIntent.category === "pharmacy"
+        ? "pharmacies"
+        : hospIntent.category === "clinic"
+        ? "clinics"
+        : "hospitals";
+    const reply =
+      lookup.facilities.length === 0
+        ? (lookup.notice || `No verified OpenStreetMap listings found within ${lookup.radiusKm} km.`) +
+          " Visit **Find Hospitals** (/care-network) to search another area or expand the radius."
+        : [
+            `Here are real verified ${noun} near **${lookup.resolvedAreaLabel}** (within ${lookup.radiusKm} km, via OpenStreetMap):`,
+            "",
+            ...lookup.facilities.map(
+              (f, idx) =>
+                `${idx + 1}. **${f.name}** (${f.distanceKm} km) — ${f.address}${f.phone ? ` · Phone: ${f.phone}` : ""}`
+            ),
+            "",
+            "Open **Find Hospitals** (/care-network) for directions and calling.",
+          ].join("\n");
+    const latencyMs = Number((performance.now() - requestStart).toFixed(1));
+    return NextResponse.json(
+      {
+        reply,
+        traceId,
+        provider: "openstreetmap_locator",
+        cacheHit: false,
+        router: { tier: "easy", model: "OpenStreetMap Locator", reason: "Real geospatial facility lookup." },
+        guardrails: { verdict: "pass", piiRedactedCount: piiResult.count, piiTypes: piiResult.types, competitorFiltered: false },
+        ragSources: [],
+        toolsUsed: [{ name: "openstreetmap_locator", status: "ok", latencyMs }],
+        pendingActions: [],
+        workspaceAuthExpired: false,
+        latencyMs,
+      },
+      { status: 200, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
   // Primary Provider: Groq (fast medical-care responses via Llama 3.3 70B / Llama 3.1 8B)
   const useGroqPrimary = groqReady && !authCtx.workspaceToken;
   if (useGroqPrimary) {
@@ -712,7 +797,8 @@ export async function POST(request: NextRequest) {
       });
 
       const compFilter = filterCompetitorOutput(groqReply.text);
-      const outPii = maskPiiText(compFilter.text);
+      const antiHalluc = sanitizeMedicalOutput(compFilter.text, false);
+      const outPii = maskPiiText(antiHalluc.text);
       const finalReply = outPii.masked;
       const ragSources = ragDocs.map((d) => ({
         docId: d.docId,
@@ -1196,9 +1282,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Layer 5C: Output Guardrails (Competitor Filter + PII Scrub)
+    // Layer 5C: Output Guardrails (Competitor Filter + Anti-Hallucination + PII Scrub)
     const compFilter = filterCompetitorOutput(rawReply.trim() || "Completed tool execution.");
-    const outPii = maskPiiText(compFilter.text);
+    const antiHalluc = sanitizeMedicalOutput(compFilter.text, false);
+    const outPii = maskPiiText(antiHalluc.text);
     const finalReply = outPii.masked;
 
     const ragSources = ragDocs.map((d) => ({
