@@ -9,6 +9,7 @@ import { callPythonFormData, callPythonJson } from "@/lib/server/pythonBridge";
 import { lookupOfflinePhrase } from "@/lib/server/voiceAgent";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 // Lightweight per-IP rate limit to protect speech & translation quotas
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();

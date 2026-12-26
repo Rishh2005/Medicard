@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/careNetworkLookup";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 20;
 
 export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;

@@ -19,8 +19,13 @@ export function getPythonBackendUrl(): string {
   return PYTHON_BASE_URL;
 }
 
+const LOCAL_PYTHON_RE = /^https?:\/\/(127\.0\.0\.1|localhost|\[?::1\]?)(:|\/|$)/i;
+
 async function ensureMediCardPythonReady(): Promise<boolean> {
   if (!PYTHON_BASE_URL) return false;
+  if (process.env.VERCEL === "1" && LOCAL_PYTHON_RE.test(PYTHON_BASE_URL)) {
+    return false;
+  }
   const now = Date.now();
   if (now < verifiedUntil) return true;
   if (now < downUntil) return false;

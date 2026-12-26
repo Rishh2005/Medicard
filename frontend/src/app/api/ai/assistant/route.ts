@@ -37,6 +37,7 @@ import {
 } from "@/lib/server/careNetworkLookup";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 function buildCalmFallbackReply(message: string, ragDocs: Array<{ title: string; snippet: string }>): string {
   const lower = message.toLowerCase();

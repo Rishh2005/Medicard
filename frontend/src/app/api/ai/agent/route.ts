@@ -37,6 +37,7 @@ import { sanitizeMedicalOutput } from "@/lib/server/antiHallucination";
 import { callPythonJson } from "@/lib/server/pythonBridge";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const rateMap = new Map<string, { count: number; resetAt: number }>();
 function checkRate(req: NextRequest): boolean {
