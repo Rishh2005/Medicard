@@ -517,6 +517,9 @@ export function MediCardProvider({
 
 
   const loadFirestoreData = useCallback(async (uid: string) => {
+    if (!auth.currentUser || auth.currentUser.uid !== uid) {
+      return;
+    }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       setWorkflows(loadOfflineWorkflows(uid));
       setWorkspaceLinks(loadOfflineLinks(uid));
@@ -528,6 +531,7 @@ export function MediCardProvider({
       setWorkspaceLinks(linkList);
       saveOfflineSnapshot(uid, wfList, linkList);
     } catch (reason) {
+      if (!auth.currentUser || auth.currentUser.uid !== uid) return;
       const cachedWf = loadOfflineWorkflows(uid);
       const cachedLinks = loadOfflineLinks(uid);
       if (cachedWf.length > 0 || cachedLinks.length > 0) {
@@ -653,9 +657,13 @@ export function MediCardProvider({
 
   const refreshUserProfile = useCallback(async () => {
     let loadedFromFirebase: UserProfileFields | null = null;
-    if (firebaseUser?.emailVerified && (typeof navigator === "undefined" || navigator.onLine)) {
+    const activeFbUser = auth.currentUser;
+    if (
+      activeFbUser?.emailVerified &&
+      (typeof navigator === "undefined" || navigator.onLine)
+    ) {
       try {
-        const fbProfile = await getUserProfile(firebaseUser.uid);
+        const fbProfile = await getUserProfile(activeFbUser.uid);
         if (fbProfile) {
           loadedFromFirebase = fbProfile;
           applyLoadedProfile(fbProfile, fbProfile.displayName);
@@ -687,7 +695,7 @@ export function MediCardProvider({
         // Ignore if session doesn't have a server SQL record yet
       }
     }
-  }, [firebaseUser, applyLoadedProfile]);
+  }, [applyLoadedProfile]);
 
   const exchangeFirebaseTokenRef = useRef<
     | ((
@@ -1010,11 +1018,13 @@ export function MediCardProvider({
           }
         );
 
-        if (redirectRes.user.emailVerified) {
+        if (redirectRes.user.emailVerified && auth.currentUser?.uid === redirectRes.user.uid) {
           try {
             await ensureUserProfile(redirectRes.user, effectiveType);
+            if (!active || auth.currentUser?.uid !== redirectRes.user.uid) return;
             await loadFirestoreData(redirectRes.user.uid);
             const fbProfile = await getUserProfile(redirectRes.user.uid);
+            if (!active || auth.currentUser?.uid !== redirectRes.user.uid) return;
             applyLoadedProfile(
               {
                 ...exchanged.user?.profile,
@@ -1024,7 +1034,9 @@ export function MediCardProvider({
               fbProfile?.displayName || exchanged.user?.displayName
             );
           } catch (err) {
-            setGlobalError(err instanceof Error ? err.message : "Failed to sync cloud profile.");
+            if (active && auth.currentUser?.uid === redirectRes.user.uid) {
+              setGlobalError(err instanceof Error ? err.message : "Failed to sync cloud profile.");
+            }
           }
         }
       })
@@ -1088,15 +1100,19 @@ export function MediCardProvider({
             })
             .catch(() => undefined);
         }
-        if (signedInUser.emailVerified) {
+        if (signedInUser.emailVerified && auth.currentUser?.uid === signedInUser.uid) {
           void ensureUserProfile(signedInUser, pendingType || undefined)
             .then(async () => {
+              if (!active || auth.currentUser?.uid !== signedInUser.uid) return;
               await loadFirestoreData(signedInUser.uid);
               const fbProfile = await getUserProfile(signedInUser.uid);
+              if (!active || auth.currentUser?.uid !== signedInUser.uid) return;
               applyLoadedProfile(fbProfile, fbProfile?.displayName);
             })
             .catch((reason) => {
-              setGlobalError(reason instanceof Error ? reason.message : "Failed to sync profile.");
+              if (active && auth.currentUser?.uid === signedInUser.uid) {
+                setGlobalError(reason instanceof Error ? reason.message : "Failed to sync profile.");
+              }
             });
         }
       },
@@ -1182,9 +1198,10 @@ export function MediCardProvider({
         setWorkspaceToken(res.accessToken);
         setNeedsAuth(false);
 
-        if (res.user.emailVerified) {
+        if (res.user.emailVerified && auth.currentUser?.uid === res.user.uid) {
           try {
             await ensureUserProfile(res.user, effectiveType);
+            if (auth.currentUser?.uid !== res.user.uid) return;
             if (effectiveType === "hospital" && hospitalMeta?.registrationNumber) {
               await saveUserProfile(res.user.uid, {
                 displayName: resolvedDisplay,
@@ -1194,8 +1211,10 @@ export function MediCardProvider({
                 onboardingCompleted: true,
               });
             }
+            if (auth.currentUser?.uid !== res.user.uid) return;
             await loadFirestoreData(res.user.uid);
             const fbProfile = await getUserProfile(res.user.uid);
+            if (auth.currentUser?.uid !== res.user.uid) return;
             applyLoadedProfile(
               {
                 ...exchanged.user?.profile,
@@ -1206,9 +1225,11 @@ export function MediCardProvider({
             );
             setSurveyDismissed(false);
           } catch (fsErr) {
-            setGlobalError(
-              fsErr instanceof Error ? fsErr.message : "Signed in, but cloud profile sync failed."
-            );
+            if (auth.currentUser?.uid === res.user.uid) {
+              setGlobalError(
+                fsErr instanceof Error ? fsErr.message : "Signed in, but cloud profile sync failed."
+              );
+            }
           }
         }
       } catch (err) {

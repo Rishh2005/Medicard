@@ -223,11 +223,14 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-if (typeof window !== "undefined") {
-  auth.useDeviceLanguage();
-  void setPersistence(auth, browserLocalPersistence).catch(() => undefined);
-  void testConnection();
-}
+const persistenceReadyPromise: Promise<void> =
+  typeof window !== "undefined"
+    ? (() => {
+        auth.useDeviceLanguage();
+        void testConnection();
+        return setPersistence(auth, browserLocalPersistence).catch(() => undefined);
+      })()
+    : Promise.resolve();
 
 export enum OperationType {
   CREATE = "create",
@@ -286,16 +289,27 @@ export function initAuth(
   onAuthFailure?: () => void
 ) {
   hydrateWorkspaceToken();
-  return onAuthStateChanged(auth, (user: User | null) => {
-    if (user) {
-      if (isSigningIn) return;
-      const wsToken = hydrateWorkspaceToken();
-      if (onAuthSuccess) onAuthSuccess(user, wsToken);
-    } else {
-      saveWorkspaceToken(null);
-      if (onAuthFailure) onAuthFailure();
-    }
+  let disposed = false;
+  let unsubscribeInner: (() => void) | null = null;
+
+  void persistenceReadyPromise.then(() => {
+    if (disposed) return;
+    unsubscribeInner = onAuthStateChanged(auth, (user: User | null) => {
+      if (user) {
+        if (isSigningIn) return;
+        const wsToken = hydrateWorkspaceToken();
+        if (onAuthSuccess) onAuthSuccess(user, wsToken);
+      } else {
+        saveWorkspaceToken(null);
+        if (onAuthFailure) onAuthFailure();
+      }
+    });
   });
+
+  return () => {
+    disposed = true;
+    unsubscribeInner?.();
+  };
 }
 
 export async function checkGoogleRedirectResult(): Promise<{
@@ -304,6 +318,7 @@ export async function checkGoogleRedirectResult(): Promise<{
   idToken: string;
 } | null> {
   if (typeof window === "undefined") return null;
+  await persistenceReadyPromise;
   const result = await getRedirectResult(auth);
   if (!result?.user) return null;
 
@@ -332,6 +347,7 @@ export async function googleSignIn(
   accountType?: "doctor" | "hospital" | "patient",
   hospitalMeta?: PendingHospitalGoogleMeta
 ): Promise<{ user: User; accessToken: string | null; idToken: string } | null> {
+  await persistenceReadyPromise;
   try {
     isSigningIn = true;
     const result = await signInWithPopup(auth, googleBasicProvider);
@@ -401,6 +417,7 @@ export async function emailSignIn(
   email: string,
   password: string
 ): Promise<{ user: User; idToken: string }> {
+  await persistenceReadyPromise;
   try {
     isSigningIn = true;
     const result = await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -417,6 +434,7 @@ export async function emailSignUp(
   password: string,
   displayName: string
 ): Promise<{ user: User; idToken: string; verificationSent: boolean }> {
+  await persistenceReadyPromise;
   try {
     isSigningIn = true;
     const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
@@ -531,7 +549,10 @@ export async function ensureUserProfile(
   user: User,
   accountType?: "doctor" | "hospital" | "patient"
 ): Promise<void> {
-  if (!VALID_ID_REGEX.test(user.uid)) return;
+  const current = auth.currentUser;
+  if (!current || current.uid !== user.uid || !current.emailVerified || !VALID_ID_REGEX.test(user.uid)) {
+    return;
+  }
   const displayName =
     (user.displayName || user.email || "MediCard User").trim().slice(0, 120) ||
     "MediCard User";
@@ -593,7 +614,8 @@ export async function ensureUserProfile(
 }
 
 export async function getUserProfile(uid: string): Promise<UserProfileData | null> {
-  if (!VALID_ID_REGEX.test(uid)) return null;
+  const current = auth.currentUser;
+  if (!current || current.uid !== uid || !VALID_ID_REGEX.test(uid)) return null;
   const path = `users/${uid}`;
   try {
     const snap = await getDoc(doc(db, "users", uid));
@@ -608,8 +630,9 @@ export async function saveUserProfile(
   uid: string,
   patch: Omit<UserProfileData, "ownerId" | "role" | "createdAt" | "updatedAt">
 ): Promise<void> {
-  if (!VALID_ID_REGEX.test(uid)) {
-    throw new Error("Invalid user identifier.");
+  const current = auth.currentUser;
+  if (!current || current.uid !== uid || !current.emailVerified || !VALID_ID_REGEX.test(uid)) {
+    throw new Error("Verified Firebase sign-in is required to sync your cloud profile.");
   }
   const path = `users/${uid}`;
   const ref = doc(db, "users", uid);
@@ -721,7 +744,8 @@ export async function saveUserProfile(
 }
 
 export async function listCareWorkflows(ownerId: string): Promise<CareWorkflowRecord[]> {
-  if (!VALID_ID_REGEX.test(ownerId)) return [];
+  const current = auth.currentUser;
+  if (!current || current.uid !== ownerId || !VALID_ID_REGEX.test(ownerId)) return [];
   const path = "careWorkflows";
   try {
     const q = query(collection(db, path), where("ownerId", "==", ownerId), limit(50));
@@ -750,8 +774,9 @@ export async function createCareWorkflow(input: {
   notes?: string;
 }): Promise<string> {
   const path = "careWorkflows";
-  if (!VALID_ID_REGEX.test(input.ownerId)) {
-    throw new Error("Invalid clinician identifier.");
+  const current = auth.currentUser;
+  if (!current || current.uid !== input.ownerId || !VALID_ID_REGEX.test(input.ownerId)) {
+    throw new Error("Please sign in again to save workflows.");
   }
   const cleanTitle = input.title.trim().slice(0, 140);
   if (!cleanTitle) {
@@ -789,8 +814,8 @@ export async function updateCareWorkflowStatus(
   status: "open" | "in_progress" | "completed",
   notes?: string
 ): Promise<void> {
-  if (!VALID_ID_REGEX.test(workflowId)) {
-    throw new Error("Invalid workflow identifier.");
+  if (!auth.currentUser || !VALID_ID_REGEX.test(workflowId)) {
+    throw new Error("Invalid or unauthenticated workflow update.");
   }
   const path = `careWorkflows/${workflowId}`;
   const updates: {
@@ -812,8 +837,8 @@ export async function updateCareWorkflowStatus(
 }
 
 export async function removeCareWorkflow(workflowId: string): Promise<void> {
-  if (!VALID_ID_REGEX.test(workflowId)) {
-    throw new Error("Invalid workflow identifier.");
+  if (!auth.currentUser || !VALID_ID_REGEX.test(workflowId)) {
+    throw new Error("Invalid or unauthenticated workflow removal.");
   }
   const path = `careWorkflows/${workflowId}`;
   try {
@@ -824,7 +849,8 @@ export async function removeCareWorkflow(workflowId: string): Promise<void> {
 }
 
 export async function listWorkspaceLinks(ownerId: string): Promise<WorkspaceLinkRecord[]> {
-  if (!VALID_ID_REGEX.test(ownerId)) return [];
+  const current = auth.currentUser;
+  if (!current || current.uid !== ownerId || !VALID_ID_REGEX.test(ownerId)) return [];
   const path = "workspaceLinks";
   try {
     const q = query(collection(db, path), where("ownerId", "==", ownerId), limit(50));
@@ -852,8 +878,9 @@ export async function createWorkspaceLink(input: {
   workflowId?: string;
 }): Promise<string> {
   const path = "workspaceLinks";
-  if (!VALID_ID_REGEX.test(input.ownerId)) {
-    throw new Error("Invalid clinician identifier.");
+  const current = auth.currentUser;
+  if (!current || current.uid !== input.ownerId || !VALID_ID_REGEX.test(input.ownerId)) {
+    throw new Error("Please sign in again to save workspace links.");
   }
   const payload: Record<string, unknown> = {
     ownerId: input.ownerId,
@@ -875,8 +902,8 @@ export async function createWorkspaceLink(input: {
 }
 
 export async function removeWorkspaceLink(linkId: string): Promise<void> {
-  if (!VALID_ID_REGEX.test(linkId)) {
-    throw new Error("Invalid workspace link identifier.");
+  if (!auth.currentUser || !VALID_ID_REGEX.test(linkId)) {
+    throw new Error("Invalid or unauthenticated workspace link removal.");
   }
   const path = `workspaceLinks/${linkId}`;
   try {
