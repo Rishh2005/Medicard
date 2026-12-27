@@ -3,6 +3,7 @@
 !.env.example
 frontend/node_modules/
 frontend/.next/
+frontend/.next-dev/
 frontend/next-env.d.ts
 frontend/.medicard-data/
 .medicard-data/
